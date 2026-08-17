@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+}
+
+@layer components {
+  .label-micro {
+    @apply text-xs font-semibold uppercase tracking-wider text-slate-400;
+  }
+
+  .card {
+    @apply rounded-card border border-slate-100 bg-white shadow-card;
+  }
+
+  .focus-ring {
+    @apply outline-none ring-offset-2 focus-visible:ring-2 focus-visible:ring-primary/40;
+  }
+}
