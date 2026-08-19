@@ -25,7 +25,7 @@ Status: `todo` · `in progress` · `blocked` · `done`
 
 ## SBS-10 · Database schema and generated types
 
-**Status:** todo · **Depends on:** none
+**Status:** done · **Depends on:** none
 
 Author the full Postgres schema as SQL migrations. Not applied to any instance — this ticket
 produces the contract the UI is built against.
@@ -55,7 +55,7 @@ produces the contract the UI is built against.
 
 ## SBS-11 · Repository interface and mock data layer
 
-**Status:** todo · **Depends on:** SBS-10
+**Status:** done · **Depends on:** SBS-10
 
 The seam that makes frontend-first safe. One interface, two implementations.
 
