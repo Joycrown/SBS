@@ -57,6 +57,31 @@ export interface StudentScoreTotals {
   maxPossibleScore: number;
 }
 
+/** A visitor grouped across sessions, so the conversion threshold can be judged per person. */
+export interface VisitorRecord {
+  visitor: Visitor;
+  visitCount: number;
+  isConvertible: boolean;
+}
+
+export interface QuarterClassSummary {
+  sessionsRecorded: number;
+  sessionsTotal: number;
+  averageAttendanceRate: number;
+  averageScore: number;
+  offeringTotal: number;
+  currentSession: ClassSession | null;
+  currentSessionRecorded: number;
+}
+
+export interface RosterChange {
+  id: Uuid;
+  student: Student;
+  action: 'added' | 'removed';
+  reason: EnrollmentEndReason | null;
+  occurredOn: DateOnly;
+}
+
 export interface WorkerPrepStanding {
   profileId: Uuid;
   allowance: number;
@@ -144,6 +169,16 @@ export interface Repository {
   addVisitor(input: CreateVisitorInput): Promise<Visitor>;
   countPriorVisits(phone: string | null, fullName: string): Promise<number>;
   convertVisitorToStudent(visitorId: Uuid, classId: Uuid): Promise<Student>;
+  /** Visitors for a class across the year, one row per person with their visit count. */
+  listClassVisitors(classId: Uuid): Promise<VisitorRecord[]>;
+
+  getQuarterClassSummary(
+    classId: Uuid,
+    quarterId: Uuid,
+    today: DateOnly,
+  ): Promise<QuarterClassSummary>;
+  listRosterChanges(classId: Uuid): Promise<RosterChange[]>;
+  removeFromClass(studentId: Uuid, classId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
 
   listStudents(query: StudentQuery): Promise<Paginated<Student>>;
   getStudent(studentId: Uuid): Promise<Student | null>;

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCheck, ClipboardList, Lock } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
+import type { ClassSession, Quarter, Student, Uuid, Visitor } from '@/lib/data/types';
 import type { RosterRow } from '@/lib/data/repository';
 import {
   applyAttendance,
@@ -18,6 +18,8 @@ import {
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { cn } from '@/lib/utils/cn';
 import { OfferingCard } from './OfferingCard';
+import { VisitorModal } from './VisitorModal';
+import { VisitorsCard, visitorKey } from './VisitorsCard';
 import { RegisterRow } from './RegisterRow';
 import { WeekSelector } from './WeekSelector';
 
@@ -29,6 +31,8 @@ interface LoadedState {
   session: ClassSession;
   students: Student[];
   rows: RegisterRowState[];
+  visitors: Visitor[];
+  visitCounts: Map<string, number>;
 }
 
 function toRowState(roster: readonly RosterRow[]): RegisterRowState[] {
@@ -48,6 +52,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(true);
+  const [isVisitorModalOpen, setVisitorModalOpen] = useState(false);
 
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -71,7 +76,11 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           sessions[0];
         if (session === undefined) throw new Error('No sessions for this quarter');
 
-        const roster = await repository.getRoster(session.id);
+        const [roster, visitors, classVisitors] = await Promise.all([
+          repository.getRoster(session.id),
+          repository.listSessionVisitors(session.id),
+          repository.listClassVisitors(classId),
+        ]);
 
         setState({
           quarter,
@@ -79,6 +88,10 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           session,
           students: roster.map((entry) => entry.student),
           rows: toRowState(roster),
+          visitors,
+          visitCounts: new Map(
+            classVisitors.map((record) => [visitorKey(record.visitor), record.visitCount]),
+          ),
         });
       } catch (error) {
         setLoadError(error instanceof Error ? error.message : 'Could not load the register');
@@ -280,6 +293,29 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         onSave={async (amount) => {
           const saved = await repository.saveSessionOffering(state.session.id, amount);
           setState((current) => (current === null ? current : { ...current, session: saved }));
+        }}
+      />
+
+      <VisitorsCard
+        visitors={state.visitors}
+        visitCounts={state.visitCounts}
+        isReadOnly={isReadOnly}
+        onAdd={() => setVisitorModalOpen(true)}
+        onConvert={async (visitor) => {
+          await repository.convertVisitorToStudent(visitor.id, classId);
+          notify('success', `${visitor.fullName} is now enrolled in this class`);
+          await loadSession(state.session.id);
+        }}
+      />
+
+      <VisitorModal
+        isOpen={isVisitorModalOpen}
+        classSessionId={state.session.id}
+        onClose={() => setVisitorModalOpen(false)}
+        onSave={async (input) => {
+          await repository.addVisitor(input);
+          notify('success', 'Visitor recorded');
+          await loadSession(state.session.id);
         }}
       />
 

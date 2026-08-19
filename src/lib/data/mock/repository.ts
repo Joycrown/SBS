@@ -30,6 +30,9 @@ import type {
 import type {
   ClassSummary,
   ClassWithContext,
+  QuarterClassSummary,
+  RosterChange,
+  VisitorRecord,
   CreateStudentInput,
   CreateVisitorInput,
   Paginated,
@@ -44,6 +47,9 @@ import type {
 import { buildDataset, type Dataset } from './fixtures';
 
 const DEFAULT_LATENCY_MS = 120;
+
+/** DECISIONS.md: the conversion call to action appears on a visitor's third visit. */
+export const CONVERSION_THRESHOLD = 3;
 
 export interface MockOptions {
   latencyMs?: number;
@@ -357,6 +363,148 @@ export class MockRepository implements Repository {
     visitor.convertedStudentId = student.id;
 
     return this.settle(student);
+  }
+
+  async listClassVisitors(classId: Uuid): Promise<VisitorRecord[]> {
+    const sessionIds = new Set(
+      this.data.classSessions.filter((s) => s.classId === classId).map((s) => s.id),
+    );
+
+    const grouped = new Map<string, Visitor[]>();
+    for (const visitor of this.data.visitors) {
+      if (!sessionIds.has(visitor.classSessionId)) continue;
+
+      const key = visitor.phone ?? visitor.fullName.trim().toLowerCase();
+      grouped.set(key, [...(grouped.get(key) ?? []), visitor]);
+    }
+
+    const records = [...grouped.values()].flatMap<VisitorRecord>((visits) => {
+      const ordered = [...visits].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const latest = ordered[ordered.length - 1];
+      if (latest === undefined) return [];
+
+      return [
+        {
+          visitor: latest,
+          visitCount: ordered.length,
+          isConvertible:
+            ordered.length >= CONVERSION_THRESHOLD && latest.convertedStudentId === null,
+        },
+      ];
+    });
+
+    return this.settle(
+      records.sort((a, b) => b.visitor.createdAt.localeCompare(a.visitor.createdAt)),
+    );
+  }
+
+  async getQuarterClassSummary(
+    classId: Uuid,
+    quarterId: Uuid,
+    today: DateOnly,
+  ): Promise<QuarterClassSummary> {
+    const sessions = this.data.classSessions
+      .filter((s) => s.classId === classId && s.quarterId === quarterId)
+      .sort((a, b) => a.weekOrdinal - b.weekOrdinal);
+
+    const enrolled = this.data.enrollments.filter(
+      (e) => e.classId === classId && e.endedOn === null,
+    ).length;
+
+    let recordedSessions = 0;
+    let attendedSum = 0;
+    let scoreSum = 0;
+    let entryCount = 0;
+    let offeringTotal = 0;
+
+    for (const session of sessions) {
+      const entries = this.data.registerEntries.filter((r) => r.classSessionId === session.id);
+      offeringTotal += session.offeringAmount ?? 0;
+      if (entries.length === 0) continue;
+
+      recordedSessions += 1;
+      attendedSum += entries.filter((e) => e.attendance !== 'absent').length;
+
+      for (const entry of entries) {
+        scoreSum += sessionScore({
+          attendance: entry.attendance,
+          participation: entry.participationScore,
+          classwork: entry.classworkScore,
+        });
+        entryCount += 1;
+      }
+    }
+
+    // The session for today, or the most recent one that has passed.
+    const currentSession =
+      sessions.find((s) => s.sessionDate === today) ??
+      [...sessions].reverse().find((s) => s.sessionDate <= today) ??
+      sessions[0] ??
+      null;
+
+    return this.settle({
+      sessionsRecorded: recordedSessions,
+      sessionsTotal: sessions.length,
+      averageAttendanceRate:
+        recordedSessions === 0 || enrolled === 0 ? 0 : attendedSum / (recordedSessions * enrolled),
+      averageScore: entryCount === 0 ? 0 : scoreSum / entryCount,
+      offeringTotal,
+      currentSession,
+      currentSessionRecorded:
+        currentSession === null
+          ? 0
+          : this.data.registerEntries.filter((r) => r.classSessionId === currentSession.id).length,
+    });
+  }
+
+  async listRosterChanges(classId: Uuid): Promise<RosterChange[]> {
+    const changes = this.data.enrollments
+      .filter((e) => e.classId === classId)
+      .flatMap<RosterChange>((enrollment) => {
+        const student = this.data.students.find((s) => s.id === enrollment.studentId);
+        if (student === undefined) return [];
+
+        const rows: RosterChange[] = [
+          {
+            id: `${enrollment.id}-added`,
+            student,
+            action: 'added',
+            reason: null,
+            occurredOn: enrollment.startedOn,
+          },
+        ];
+
+        if (enrollment.endedOn !== null) {
+          rows.push({
+            id: `${enrollment.id}-removed`,
+            student,
+            action: 'removed',
+            reason: enrollment.endReason,
+            occurredOn: enrollment.endedOn,
+          });
+        }
+
+        return rows;
+      });
+
+    return this.settle(changes.sort((a, b) => b.occurredOn.localeCompare(a.occurredOn)));
+  }
+
+  async removeFromClass(
+    studentId: Uuid,
+    classId: Uuid,
+    reason: EnrollmentEndReason,
+  ): Promise<Enrollment> {
+    const enrollment = this.data.enrollments.find(
+      (e) => e.studentId === studentId && e.classId === classId && e.endedOn === null,
+    );
+    if (enrollment === undefined) {
+      throw new Error('That student has no open enrollment in this class');
+    }
+
+    enrollment.endedOn = this.now().slice(0, 10);
+    enrollment.endReason = reason;
+    return this.settle(enrollment);
   }
 
   async listStudents(query: StudentQuery): Promise<Paginated<Student>> {

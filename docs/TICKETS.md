@@ -177,7 +177,7 @@ by Super Admin (SBS-23).
 
 ## SBS-21 · Visitor capture and conversion
 
-**Status:** todo · **Depends on:** SBS-20
+**Status:** done · **Depends on:** SBS-20
 
 **Scope**
 
@@ -204,7 +204,7 @@ by Super Admin (SBS-23).
 
 ## SBS-22 · Roster management
 
-**Status:** todo · **Depends on:** SBS-20
+**Status:** done · **Depends on:** SBS-20
 
 How a student ageing into the next category is handled until automated promotion is scoped.
 
@@ -249,7 +249,7 @@ How a student ageing into the next category is handled until automated promotion
 
 ## SBS-24 · Class workforce dashboard
 
-**Status:** todo · **Depends on:** SBS-13
+**Status:** done · **Depends on:** SBS-13
 
 Landing screen for a teacher or secretary.
 
