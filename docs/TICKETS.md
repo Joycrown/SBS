@@ -134,7 +134,7 @@ chrome per `DECISIONS.md`.
 
 ## SBS-20 · Class register
 
-**Status:** todo · **Depends on:** SBS-11, SBS-13 · **Priority: highest**
+**Status:** done · **Depends on:** SBS-11, SBS-13 · **Priority: highest**
 
 The most-used screen in the product. A class workforce member records one Sunday for their class:
 attendance, participation, classwork, and the class offering.

@@ -1,0 +1,328 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCheck, ClipboardList, Lock } from 'lucide-react';
+import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/components/ui';
+import { getRepository } from '@/lib/data/provider';
+import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
+import type { RosterRow } from '@/lib/data/repository';
+import {
+  applyAttendance,
+  applyClasswork,
+  applyParticipation,
+  formatNaira,
+  markAllPresent,
+  totals,
+  type RegisterRowState,
+} from '@/lib/domain/register';
+import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
+import { cn } from '@/lib/utils/cn';
+import { OfferingCard } from './OfferingCard';
+import { RegisterRow } from './RegisterRow';
+import { WeekSelector } from './WeekSelector';
+
+const AUTOSAVE_DELAY_MS = 700;
+
+interface LoadedState {
+  quarter: Quarter;
+  sessions: ClassSession[];
+  session: ClassSession;
+  students: Student[];
+  rows: RegisterRowState[];
+}
+
+function toRowState(roster: readonly RosterRow[]): RegisterRowState[] {
+  return roster.map(({ student, entry }) => ({
+    studentId: student.id,
+    attendance: entry?.attendance ?? null,
+    participation: entry?.participationScore ?? null,
+    classwork: entry?.classworkScore ?? null,
+    save: 'clean',
+  }));
+}
+
+export function RegisterScreen({ classId }: { classId: Uuid }) {
+  const repository = useMemo(() => getRepository(), []);
+  const { notify } = useToast();
+
+  const [state, setState] = useState<LoadedState | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isBusy, setBusy] = useState(true);
+
+  const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+
+  const loadSession = useCallback(
+    async (sessionId?: Uuid) => {
+      setBusy(true);
+      setLoadError(null);
+
+      try {
+        const year = await repository.getActiveSchoolYear();
+        if (year === null) throw new Error('No active school year');
+
+        const quarters = await repository.listQuarters(year.id);
+        const quarter = quarters[0];
+        if (quarter === undefined) throw new Error('No quarters defined');
+
+        const sessions = await repository.listQuarterSessions(classId, quarter.id);
+        const session =
+          sessions.find((candidate) => candidate.id === sessionId) ??
+          [...sessions].reverse().find((candidate) => candidate.offeringAmount !== null) ??
+          sessions[0];
+        if (session === undefined) throw new Error('No sessions for this quarter');
+
+        const roster = await repository.getRoster(session.id);
+
+        setState({
+          quarter,
+          sessions,
+          session,
+          students: roster.map((entry) => entry.student),
+          rows: toRowState(roster),
+        });
+      } catch (error) {
+        setLoadError(error instanceof Error ? error.message : 'Could not load the register');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [classId, repository],
+  );
+
+  useEffect(() => {
+    void loadSession();
+  }, [loadSession]);
+
+  useEffect(() => {
+    const timers = pending.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const persist = useCallback(
+    (sessionId: Uuid, row: RegisterRowState) => {
+      const attendance = row.attendance;
+      if (attendance === null) return;
+
+      const existing = pending.current.get(row.studentId);
+      if (existing !== undefined) clearTimeout(existing);
+
+      const timer = setTimeout(() => {
+        pending.current.delete(row.studentId);
+        setState((current) =>
+          current === null
+            ? current
+            : {
+                ...current,
+                rows: current.rows.map((candidate) =>
+                  candidate.studentId === row.studentId
+                    ? { ...candidate, save: 'saving' }
+                    : candidate,
+                ),
+              },
+        );
+
+        void repository
+          .saveRegisterEntry({
+            classSessionId: sessionId,
+            studentId: row.studentId,
+            attendance,
+            participationScore: row.participation ?? 0,
+            classworkScore: row.classwork ?? 0,
+          })
+          .then(() => {
+            setState((current) =>
+              current === null
+                ? current
+                : {
+                    ...current,
+                    rows: current.rows.map((candidate) =>
+                      candidate.studentId === row.studentId
+                        ? { ...candidate, save: 'saved' }
+                        : candidate,
+                    ),
+                  },
+            );
+          })
+          .catch(() => {
+            setState((current) =>
+              current === null
+                ? current
+                : {
+                    ...current,
+                    rows: current.rows.map((candidate) =>
+                      candidate.studentId === row.studentId
+                        ? { ...candidate, save: 'failed' }
+                        : candidate,
+                    ),
+                  },
+            );
+          });
+      }, AUTOSAVE_DELAY_MS);
+
+      pending.current.set(row.studentId, timer);
+    },
+    [repository],
+  );
+
+  const updateRow = useCallback(
+    (studentId: string, transform: (row: RegisterRowState) => RegisterRowState) => {
+      setState((current) => {
+        if (current === null) return current;
+
+        let updated: RegisterRowState | null = null;
+        const rows = current.rows.map((row) => {
+          if (row.studentId !== studentId) return row;
+          updated = transform(row);
+          return updated;
+        });
+
+        if (updated !== null) persist(current.session.id, updated);
+        return { ...current, rows };
+      });
+    },
+    [persist],
+  );
+
+  const summary = useMemo(() => (state === null ? null : totals(state.rows)), [state]);
+  const isReadOnly = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
+
+  if (isBusy && state === null) {
+    return (
+      <div className="space-y-3">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-20 w-full" />
+        {[0, 1, 2, 3].map((n) => (
+          <Skeleton key={n} className="h-28 w-full" />
+        ))}
+      </div>
+    );
+  }
+
+  if (loadError !== null) {
+    return (
+      <Card>
+        <EmptyState
+          icon={<ClipboardList className="h-5 w-5" />}
+          title="Could not load the register"
+          description={loadError}
+          action={<Button onClick={() => void loadSession()}>Try again</Button>}
+        />
+      </Card>
+    );
+  }
+
+  if (state === null || summary === null) return null;
+
+  return (
+    <div className="space-y-3">
+      <WeekSelector
+        sessions={state.sessions}
+        quarter={state.quarter}
+        activeId={state.session.id}
+        onSelect={(id) => void loadSession(id)}
+      />
+
+      <Card className="p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge tone="success">{summary.present} present</Badge>
+            <Badge tone="warning">{summary.late} late</Badge>
+            <Badge tone="danger">{summary.absent} absent</Badge>
+            {summary.unrecorded > 0 ? <Badge>{summary.unrecorded} unrecorded</Badge> : null}
+          </div>
+
+          <div className="text-right">
+            <p className="label-micro">Class average</p>
+            <p className="text-lg font-bold text-primary">
+              {summary.averageScore.toFixed(1)}
+              <span className="text-xs font-medium text-slate-400">/{MAX_SESSION_SCORE}</span>
+            </p>
+          </div>
+        </div>
+
+        {isReadOnly ? (
+          <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
+            <Lock aria-hidden className="h-3.5 w-3.5" />
+            This session is locked. Ask the Super Admin to make changes.
+          </p>
+        ) : (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-3"
+            disabled={summary.unrecorded === 0}
+            onClick={() => {
+              setState((current) => {
+                if (current === null) return current;
+
+                const rows = markAllPresent(current.rows);
+                for (const row of rows) {
+                  const before = current.rows.find((c) => c.studentId === row.studentId);
+                  if (before?.attendance === null) persist(current.session.id, row);
+                }
+                return { ...current, rows };
+              });
+              notify('info', 'Unmarked students set to present');
+            }}
+          >
+            <CheckCheck aria-hidden className="h-4 w-4" />
+            Mark remaining present
+          </Button>
+        )}
+      </Card>
+
+      <OfferingCard
+        amount={state.session.offeringAmount}
+        isReadOnly={isReadOnly}
+        onSave={async (amount) => {
+          const saved = await repository.saveSessionOffering(state.session.id, amount);
+          setState((current) => (current === null ? current : { ...current, session: saved }));
+        }}
+      />
+
+      <Card className={cn('overflow-hidden', isBusy && 'opacity-60')}>
+        {state.rows.length === 0 ? (
+          <EmptyState
+            icon={<ClipboardList className="h-5 w-5" />}
+            title="No students enrolled"
+            description="Add students to this class before recording a register."
+          />
+        ) : (
+          <ul>
+            {state.rows.map((row) => {
+              const student = state.students.find((candidate) => candidate.id === row.studentId);
+              if (student === undefined) return null;
+
+              return (
+                <RegisterRow
+                  key={row.studentId}
+                  student={student}
+                  row={row}
+                  isReadOnly={isReadOnly}
+                  onAttendance={(value) =>
+                    updateRow(row.studentId, (current) => applyAttendance(current, value))
+                  }
+                  onParticipation={(value) =>
+                    updateRow(row.studentId, (current) => applyParticipation(current, value))
+                  }
+                  onClasswork={(value) =>
+                    updateRow(row.studentId, (current) => applyClasswork(current, value))
+                  }
+                  onRetry={() => updateRow(row.studentId, (current) => ({ ...current }))}
+                />
+              );
+            })}
+          </ul>
+        )}
+      </Card>
+
+      <p className="px-1 pb-2 text-xs text-slate-400">
+        Offering recorded: {formatNaira(state.session.offeringAmount)} · {summary.recordedCount} of{' '}
+        {state.rows.length} students recorded
+      </p>
+    </div>
+  );
+}

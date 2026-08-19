@@ -13,7 +13,10 @@ export function getRepository(): Repository {
     throw new Error(`Data source "${source}" is not implemented yet`);
   }
 
-  instance = new MockRepository();
+  // Set NEXT_PUBLIC_MOCK_FAIL_WRITES=1 to exercise save-failure and retry paths.
+  instance = new MockRepository({
+    failWrites: process.env.NEXT_PUBLIC_MOCK_FAIL_WRITES === '1',
+  });
   return instance;
 }
 

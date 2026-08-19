@@ -1,13 +1,15 @@
 import { AppShell } from '@/components/layout';
-import { PlaceholderScreen } from '@/components/layout/PlaceholderScreen';
+import { RegisterScreen } from './RegisterScreen';
 
-export default function ClassRegisterPage() {
+export const metadata = { title: 'Register — SBS' };
+
+// TODO: resolve the class from the signed-in profile's assignment once auth is wired in SBS-80.
+const DEMO_CLASS_ID = 'class-adults-a';
+
+export default function RegisterPage() {
   return (
     <AppShell title="Register" subtitle="Attendance, scores and offering">
-      <PlaceholderScreen
-        ticket="SBS-20"
-        summary="Record attendance, participation, classwork and the class offering for a Sunday."
-      />
+      <RegisterScreen classId={DEMO_CLASS_ID} />
     </AppShell>
   );
 }

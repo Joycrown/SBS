@@ -49,6 +49,8 @@ export interface MockOptions {
   latencyMs?: number;
   /** When set, every call rejects — used to exercise error states. */
   failAll?: boolean;
+  /** When set, reads succeed but writes reject, so retry paths are reachable on a loaded screen. */
+  failWrites?: boolean;
   /** Profile the session resolves to. Defaults to the Super Admin. */
   actingProfileId?: Uuid;
 }
@@ -72,6 +74,12 @@ export class MockRepository implements Repository {
       throw new Error('Mock repository is configured to fail');
     }
     return value;
+  }
+
+  private assertWritesAllowed(): void {
+    if (this.options.failWrites === true) {
+      throw new Error('Saving is unavailable right now');
+    }
   }
 
   private nextId(prefix: string): string {
@@ -233,6 +241,8 @@ export class MockRepository implements Repository {
   }
 
   async saveRegisterEntry(input: SaveRegisterEntryInput): Promise<RegisterEntry> {
+    this.assertWritesAllowed();
+
     const absent = input.attendance === 'absent';
     const participation = absent ? 0 : clamp(input.participationScore, MAX_PARTICIPATION);
     const classwork = absent ? 0 : clamp(input.classworkScore, MAX_CLASSWORK);
@@ -266,6 +276,8 @@ export class MockRepository implements Repository {
   }
 
   async saveSessionOffering(classSessionId: Uuid, amount: number | null): Promise<ClassSession> {
+    this.assertWritesAllowed();
+
     const session = this.data.classSessions.find((s) => s.id === classSessionId);
     if (session === undefined) throw new Error(`Unknown class session: ${classSessionId}`);
     if (amount !== null && amount < 0) throw new Error('Offering cannot be negative');
