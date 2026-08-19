@@ -82,7 +82,7 @@ The seam that makes frontend-first safe. One interface, two implementations.
 
 ## SBS-12 · Design system primitives
 
-**Status:** todo · **Depends on:** none
+**Status:** done · **Depends on:** none
 
 The component vocabulary every screen draws from. Follows EGC's visual grammar with navy-led
 chrome per `DECISIONS.md`.
