@@ -109,7 +109,7 @@ chrome per `DECISIONS.md`.
 
 ## SBS-13 · App shells and role-aware navigation
 
-**Status:** todo · **Depends on:** SBS-12
+**Status:** done · **Depends on:** SBS-12
 
 **Scope**
 

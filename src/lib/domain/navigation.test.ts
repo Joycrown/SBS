@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import {
+  NAV_ITEMS,
+  activeNavHref,
+  groupNavItems,
+  landingHref,
+  visibleNavItems,
+} from './navigation';
+
+describe('nav item integrity', () => {
+  it('gives every item a unique href', () => {
+    const hrefs = NAV_ITEMS.map((i) => i.href);
+    expect(new Set(hrefs).size).toBe(hrefs.length);
+  });
+
+  it('never shows two identical labels to the same person', () => {
+    const audiences = [
+      { roles: ['super_admin'] as const, hasClassAssignment: false },
+      { roles: ['workforce'] as const, hasClassAssignment: true },
+      { roles: ['super_admin', 'workforce'] as const, hasClassAssignment: true },
+    ];
+
+    for (const audience of audiences) {
+      const labels = visibleNavItems(audience).map((i) => i.label);
+      expect(new Set(labels).size).toBe(labels.length);
+    }
+  });
+});
+
+describe('groupNavItems', () => {
+  it('groups a dual-role person into administration, class and personal', () => {
+    const groups = groupNavItems(
+      visibleNavItems({ roles: ['super_admin', 'workforce'], hasClassAssignment: true }),
+    );
+
+    expect(groups.map((g) => g.section)).toEqual(['administration', 'class', 'personal']);
+  });
+
+  it('omits a section with no visible items', () => {
+    const groups = groupNavItems(
+      visibleNavItems({ roles: ['workforce'], hasClassAssignment: false }),
+    );
+
+    expect(groups.map((g) => g.section)).toEqual(['personal']);
+  });
+
+  it('loses no item while grouping', () => {
+    const items = visibleNavItems({
+      roles: ['super_admin', 'workforce'],
+      hasClassAssignment: true,
+    });
+    const grouped = groupNavItems(items).flatMap((g) => g.items);
+
+    expect(grouped).toHaveLength(items.length);
+  });
+});
+
+describe('visibleNavItems', () => {
+  it('gives a Super Admin the administration items', () => {
+    const items = visibleNavItems({ roles: ['super_admin'], hasClassAssignment: false });
+
+    expect(items.map((i) => i.href)).toContain('/admin');
+    expect(items.map((i) => i.href)).toContain('/admin/audit');
+  });
+
+  it('hides administration items from workforce', () => {
+    const items = visibleNavItems({ roles: ['workforce'], hasClassAssignment: true });
+
+    expect(items.every((i) => !i.href.startsWith('/admin'))).toBe(true);
+  });
+
+  it('hides class items from a worker with no assignment', () => {
+    const items = visibleNavItems({ roles: ['workforce'], hasClassAssignment: false });
+
+    expect(items.every((i) => !i.href.startsWith('/class'))).toBe(true);
+    expect(items.map((i) => i.href)).toContain('/me/attendance');
+  });
+
+  it('shows class items once a worker is assigned', () => {
+    const items = visibleNavItems({ roles: ['workforce'], hasClassAssignment: true });
+
+    expect(items.map((i) => i.href)).toContain('/class/register');
+  });
+
+  it('combines both sets for a Super Admin who also teaches', () => {
+    const items = visibleNavItems({
+      roles: ['super_admin', 'workforce'],
+      hasClassAssignment: true,
+    });
+    const hrefs = items.map((i) => i.href);
+
+    expect(hrefs).toContain('/admin');
+    expect(hrefs).toContain('/class/register');
+    expect(hrefs).toContain('/me/attendance');
+  });
+
+  it('returns nothing for a profile with no roles', () => {
+    expect(visibleNavItems({ roles: [], hasClassAssignment: true })).toHaveLength(0);
+  });
+
+  it('never exposes an item to a role it does not list', () => {
+    for (const item of NAV_ITEMS) {
+      const outsiders = (['super_admin', 'workforce'] as const).filter(
+        (role) => !item.roles.includes(role),
+      );
+
+      for (const role of outsiders) {
+        const visible = visibleNavItems({ roles: [role], hasClassAssignment: true });
+        expect(visible).not.toContain(item);
+      }
+    }
+  });
+});
+
+describe('activeNavHref', () => {
+  const items = visibleNavItems({ roles: ['super_admin'], hasClassAssignment: false });
+
+  it('matches an exact path', () => {
+    expect(activeNavHref('/admin/students', items)).toBe('/admin/students');
+  });
+
+  it('prefers the longest match so a parent does not also activate', () => {
+    expect(activeNavHref('/admin/students/student-1', items)).toBe('/admin/students');
+  });
+
+  it('keeps the dashboard active only on its own path', () => {
+    expect(activeNavHref('/admin', items)).toBe('/admin');
+  });
+
+  it('does not match a path that merely shares a prefix', () => {
+    expect(activeNavHref('/admin/studentsomething', items)).toBe('/admin');
+  });
+
+  it('returns null when nothing matches', () => {
+    expect(activeNavHref('/somewhere-else', items)).toBeNull();
+  });
+});
+
+describe('landingHref', () => {
+  it('sends a Super Admin to administration', () => {
+    expect(landingHref({ roles: ['super_admin'], hasClassAssignment: true })).toBe('/admin');
+  });
+
+  it('sends an assigned worker to their class', () => {
+    expect(landingHref({ roles: ['workforce'], hasClassAssignment: true })).toBe('/class');
+  });
+
+  it('sends an unassigned worker to their own attendance', () => {
+    expect(landingHref({ roles: ['workforce'], hasClassAssignment: false })).toBe('/me/attendance');
+  });
+});
