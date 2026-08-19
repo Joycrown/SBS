@@ -9,6 +9,8 @@ export { Field } from './Field';
 export { Input, Select, Textarea } from './Input';
 export { Modal } from './Modal';
 export { Pagination } from './Pagination';
+export { PasswordInput } from './PasswordInput';
+export { PasswordRules } from './PasswordRules';
 export { SearchInput } from './SearchInput';
 export { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from './Table';
 export { Tabs, type TabItem } from './Tabs';

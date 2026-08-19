@@ -17,8 +17,8 @@ export function useFieldContext(): FieldContextValue | null {
 
 export interface FieldProps {
   label: string;
-  hint?: string;
-  error?: string;
+  hint?: string | undefined;
+  error?: string | undefined;
   required?: boolean;
   className?: string;
   children: React.ReactNode;

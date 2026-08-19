@@ -1,9 +1,10 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { storedPersona, type MockPersona } from '@/lib/auth/mockSession';
 import type { AppRole } from '@/lib/data/types';
 
-export type MockPersona = 'super_admin' | 'teacher' | 'unassigned_worker';
+export type { MockPersona };
 
 export interface SessionState {
   persona: MockPersona;
@@ -63,6 +64,12 @@ export function SessionProvider({
   children: React.ReactNode;
 }) {
   const [persona, setPersona] = useState<MockPersona>(initialPersona);
+
+  // Adopt whichever persona signed in, once the client has hydrated.
+  useEffect(() => {
+    const stored = storedPersona();
+    if (stored !== null) setPersona(stored);
+  }, []);
 
   const value = useMemo<SessionContextValue>(
     () => ({

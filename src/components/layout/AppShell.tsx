@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { LogOut, Menu } from 'lucide-react';
 import { Avatar } from '@/components/ui';
+import { signOut } from '@/lib/auth/mockSession';
 import { visibleNavItems } from '@/lib/domain/navigation';
 import { PersonaSwitcher } from './PersonaSwitcher';
 import { Sidebar } from './Sidebar';
@@ -18,6 +19,7 @@ export interface AppShellProps {
 
 export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { session } = useSession();
   const [isNavOpen, setNavOpen] = useState(false);
 
@@ -95,6 +97,10 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                 <button
                   type="button"
                   aria-label="Sign out"
+                  onClick={() => {
+                    signOut();
+                    router.push('/login');
+                  }}
                   className="rounded-lg p-2.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <LogOut aria-hidden className="h-[18px] w-[18px]" />

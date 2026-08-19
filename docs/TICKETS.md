@@ -393,7 +393,7 @@ action.
 
 ## SBS-42 · Claim account
 
-**Status:** todo · **Depends on:** SBS-12
+**Status:** done · **Depends on:** SBS-12
 
 Unauthenticated, opened from the emailed invitation link.
 
@@ -634,7 +634,7 @@ shows actor, action, entity, field, old and new value, timestamp; link to the af
 
 ## SBS-60 · Sign in
 
-**Status:** todo · **Depends on:** SBS-12
+**Status:** done · **Depends on:** SBS-12
 
 Phone and password, per `DECISIONS.md`.
 
@@ -654,7 +654,7 @@ role after sign-in.
 
 ## SBS-61 · Password reset
 
-**Status:** todo · **Depends on:** SBS-60
+**Status:** done · **Depends on:** SBS-60
 
 **Scope:** Request reset by phone; confirmation stating that an email was sent, without confirming
 whether the account exists; token-scoped set-new-password screen; expired and used token states.
