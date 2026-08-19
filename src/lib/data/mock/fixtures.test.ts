@@ -58,7 +58,11 @@ describe('referential integrity', () => {
 
   it('resolves every visitor and quarter reference', () => {
     for (const visitor of data.visitors) {
-      expect(ids.classSessions.has(visitor.classSessionId)).toBe(true);
+      expect(ids.classes.has(visitor.classId)).toBe(true);
+    }
+    for (const record of data.visitorAttendance) {
+      expect(ids.classSessions.has(record.classSessionId)).toBe(true);
+      expect(data.visitors.some((v) => v.id === record.visitorId)).toBe(true);
     }
     for (const session of data.classSessions) {
       expect(ids.quarters.has(session.quarterId)).toBe(true);
@@ -218,8 +222,33 @@ describe('required edge cases', () => {
     expect([...usageByProfile.values()].some((used) => used >= allowance)).toBe(true);
   });
 
-  it('includes a visitor on their third visit', () => {
-    expect(data.visitors.some((v) => v.visitNumber === 3)).toBe(true);
+  it('includes a visitor who has attended three Sundays', () => {
+    const attended = new Map<string, number>();
+    for (const record of data.visitorAttendance) {
+      if (record.attendance === 'absent') continue;
+      attended.set(record.visitorId, (attended.get(record.visitorId) ?? 0) + 1);
+    }
+
+    expect([...attended.values()].some((count) => count >= 3)).toBe(true);
+  });
+
+  it('includes a visitor marked three times but present only twice', () => {
+    const marked = new Map<string, { total: number; attended: number }>();
+    for (const record of data.visitorAttendance) {
+      const entry = marked.get(record.visitorId) ?? { total: 0, attended: 0 };
+      entry.total += 1;
+      if (record.attendance !== 'absent') entry.attended += 1;
+      marked.set(record.visitorId, entry);
+    }
+
+    expect([...marked.values()].some((e) => e.total === 3 && e.attended === 2)).toBe(true);
+  });
+
+  it('zeroes scores on an absent visitor mark', () => {
+    for (const record of data.visitorAttendance.filter((r) => r.attendance === 'absent')) {
+      expect(record.participationScore).toBe(0);
+      expect(record.classworkScore).toBe(0);
+    }
   });
 
   it('includes a combined prep session that spends no allowance', () => {

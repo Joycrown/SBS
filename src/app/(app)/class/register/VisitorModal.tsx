@@ -16,12 +16,19 @@ const HEARD_FROM_OPTIONS = [
 
 export interface VisitorModalProps {
   isOpen: boolean;
+  classId: Uuid;
   classSessionId: Uuid;
   onClose: () => void;
   onSave: (input: CreateVisitorInput) => Promise<void>;
 }
 
-export function VisitorModal({ isOpen, classSessionId, onClose, onSave }: VisitorModalProps) {
+export function VisitorModal({
+  isOpen,
+  classId,
+  classSessionId,
+  onClose,
+  onSave,
+}: VisitorModalProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -65,6 +72,7 @@ export function VisitorModal({ isOpen, classSessionId, onClose, onSave }: Visito
 
     try {
       await onSave({
+        classId,
         classSessionId,
         fullName: fullName.trim(),
         phone: phone.trim() === '' ? null : phone.trim(),

@@ -8,30 +8,37 @@ function repo(): MockRepository {
 const CLASS_ID = 'class-adults-a';
 
 describe('listClassVisitors', () => {
-  it('groups repeat visits into one record with a visit count', async () => {
+  it('counts attended Sundays per visitor', async () => {
     const records = await repo().listClassVisitors(CLASS_ID);
-    const repeat = records.find((record) => record.visitCount >= 3);
+    const repeat = records.find((record) => record.visitor.fullName === 'Titilayo Aluko');
 
-    expect(repeat).toBeDefined();
-    expect(repeat?.visitor.fullName).toBe('Titilayo Aluko');
+    expect(repeat?.attendedCount).toBe(3);
+    expect(repeat?.sessionsMarked).toBe(3);
   });
 
-  it('marks a third-visit visitor as convertible', async () => {
+  it('excludes an absence from the attended count', async () => {
+    const records = await repo().listClassVisitors(CLASS_ID);
+    const partial = records.find((record) => record.visitor.fullName === 'Segun Afolabi');
+
+    expect(partial?.sessionsMarked).toBe(3);
+    expect(partial?.attendedCount).toBe(2);
+  });
+
+  it('does not offer conversion to a visitor marked three times but present twice', async () => {
+    const records = await repo().listClassVisitors(CLASS_ID);
+    const partial = records.find((record) => record.visitor.fullName === 'Segun Afolabi');
+
+    expect(partial?.isConvertible).toBe(false);
+  });
+
+  it('offers conversion once three Sundays have been attended', async () => {
     const records = await repo().listClassVisitors(CLASS_ID);
     const convertible = records.filter((record) => record.isConvertible);
 
     expect(convertible.length).toBeGreaterThan(0);
     for (const record of convertible) {
-      expect(record.visitCount).toBeGreaterThanOrEqual(3);
+      expect(record.attendedCount).toBeGreaterThanOrEqual(3);
       expect(record.visitor.convertedStudentId).toBeNull();
-    }
-  });
-
-  it('does not mark a first or second visit as convertible', async () => {
-    const records = await repo().listClassVisitors(CLASS_ID);
-
-    for (const record of records.filter((r) => r.visitCount < 3)) {
-      expect(record.isConvertible).toBe(false);
     }
   });
 
@@ -44,24 +51,39 @@ describe('listClassVisitors', () => {
     await client.convertVisitorToStudent(target.visitor.id, CLASS_ID);
 
     const after = await client.listClassVisitors(CLASS_ID);
-    const same = after.find((record) => record.visitor.fullName === target.visitor.fullName);
+    const same = after.find((record) => record.visitor.id === target.visitor.id);
 
     expect(same?.isConvertible).toBe(false);
   });
 
+  it('reaches the threshold once a third Sunday is attended', async () => {
+    const client = repo();
+    const quarter = (await client.listQuarters('year-2026'))[0];
+    const sessions = await client.listQuarterSessions(CLASS_ID, quarter?.id ?? '');
+    const before = await client.listClassVisitors(CLASS_ID);
+    const partial = before.find((record) => record.visitor.fullName === 'Segun Afolabi');
+    if (partial === undefined) throw new Error('fixture produced no partial visitor');
+
+    await client.saveVisitorAttendance({
+      visitorId: partial.visitor.id,
+      classSessionId: sessions[5]?.id ?? '',
+      attendance: 'present',
+      participationScore: 10,
+      classworkScore: 5,
+    });
+
+    const after = await client.listClassVisitors(CLASS_ID);
+    const updated = after.find((record) => record.visitor.id === partial.visitor.id);
+
+    expect(updated?.attendedCount).toBe(3);
+    expect(updated?.isConvertible).toBe(true);
+  });
+
   it('excludes visitors from other classes', async () => {
     const records = await repo().listClassVisitors(CLASS_ID);
-    const sessions = new Set(
-      (
-        await repo().listQuarterSessions(
-          CLASS_ID,
-          (await repo().listQuarters('year-2026'))[0]?.id ?? '',
-        )
-      ).map((session) => session.id),
-    );
 
     for (const record of records) {
-      expect(sessions.has(record.visitor.classSessionId)).toBe(true);
+      expect(record.visitor.classId).toBe(CLASS_ID);
     }
   });
 });
@@ -163,7 +185,6 @@ describe('getQuarterClassSummary', () => {
     expect(summary.sessionsRecorded).toBeLessThanOrEqual(summary.sessionsTotal);
     expect(summary.averageScore).toBeGreaterThan(0);
     expect(summary.averageScore).toBeLessThanOrEqual(50);
-    expect(summary.offeringTotal).toBeGreaterThan(0);
   });
 
   it('reports an attendance rate between zero and one', async () => {

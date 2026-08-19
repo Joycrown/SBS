@@ -149,7 +149,8 @@ export interface RegisterEntry {
 
 export interface Visitor {
   id: Uuid;
-  classSessionId: Uuid;
+  classId: Uuid;
+  schoolYearId: Uuid;
   fullName: string;
   phone: string | null;
   email: string | null;
@@ -157,10 +158,22 @@ export interface Visitor {
   gender: Gender | null;
   heardFrom: string | null;
   invitedBy: string | null;
-  visitNumber: number;
+  firstSeenOn: DateOnly;
   convertedStudentId: Uuid | null;
   recordedBy: Uuid | null;
   createdAt: Timestamp;
+}
+
+export interface VisitorAttendance {
+  id: Uuid;
+  visitorId: Uuid;
+  classSessionId: Uuid;
+  attendance: AttendanceStatus;
+  participationScore: number;
+  classworkScore: number;
+  recordedBy: Uuid | null;
+  recordedAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 export interface PrepSession {

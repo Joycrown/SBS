@@ -6,21 +6,14 @@ import {
   ArrowRight,
   CalendarClock,
   ClipboardList,
-  Coins,
   TrendingUp,
   UserRoundPlus,
   Users,
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type {
-  ClassWithContext,
-  QuarterClassSummary,
-  VisitorRecord,
-  WorkerPrepStanding,
-} from '@/lib/data/repository';
+import type { ClassWithContext, QuarterClassSummary, VisitorRecord } from '@/lib/data/repository';
 import type { Quarter, Uuid } from '@/lib/data/types';
-import { formatNaira } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 
 const TODAY = '2026-09-13';
@@ -30,7 +23,6 @@ interface LoadedState {
   quarter: Quarter;
   summary: QuarterClassSummary;
   convertible: VisitorRecord[];
-  standing: WorkerPrepStanding | null;
 }
 
 export function ClassDashboard({ classId }: { classId: Uuid }) {
@@ -48,15 +40,10 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
       const quarter = await repository.getCurrentQuarter(year.id, TODAY);
       if (quarter === null) throw new Error('No quarter for today');
 
-      const session = await repository.getSessionUser();
-
-      const [context, summary, visitors, standing] = await Promise.all([
+      const [context, summary, visitors] = await Promise.all([
         repository.getClass(classId),
         repository.getQuarterClassSummary(classId, quarter.id, TODAY),
         repository.listClassVisitors(classId),
-        session === null
-          ? Promise.resolve(null)
-          : repository.getPrepStanding(session.profile.id, year.id),
       ]);
 
       if (context === null) throw new Error('Class not found');
@@ -66,7 +53,6 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
         quarter,
         summary,
         convertible: visitors.filter((record) => record.isConvertible),
-        standing,
       });
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Could not load the dashboard');
@@ -94,7 +80,7 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
     return (
       <div className="space-y-3">
         <Skeleton className="h-28 w-full" />
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-24 w-full" />
           <Skeleton className="h-24 w-full" />
@@ -153,7 +139,7 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
         )}
       </Card>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2">
         <StatCard
           icon={<Users className="h-4 w-4" />}
           label="Attendance"
@@ -165,12 +151,6 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
           label="Average score"
           value={summary.averageScore.toFixed(1)}
           detail={`out of ${MAX_SESSION_SCORE} this quarter`}
-        />
-        <StatCard
-          icon={<Coins className="h-4 w-4" />}
-          label="Offering"
-          value={formatNaira(summary.offeringTotal)}
-          detail="quarter to date"
         />
       </div>
 
@@ -192,7 +172,9 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {record.visitor.fullName}
                     </p>
-                    <p className="text-xs text-slate-500">{record.visitCount} visits</p>
+                    <p className="text-xs text-slate-500">
+                      {record.attendedCount} Sundays attended
+                    </p>
                   </div>
                 </div>
                 <Link
@@ -204,29 +186,6 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
               </li>
             ))}
           </ul>
-        </Card>
-      ) : null}
-
-      {state.standing !== null ? (
-        <Card className="p-4">
-          <p className="label-micro">My Thursday prep class</p>
-          {state.standing.isExempt ? (
-            <p className="mt-1.5 text-sm text-slate-600">
-              You are approved to attend online every week.
-            </p>
-          ) : (
-            <p className="mt-1.5 text-sm text-slate-600">
-              <span className="text-lg font-bold text-primary">{state.standing.remaining}</span>
-              <span className="text-slate-400"> of {state.standing.allowance}</span> free Thursdays
-              remaining
-            </p>
-          )}
-          <Link
-            href="/me/prep"
-            className="mt-1 -ml-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            Go to prep class
-          </Link>
         </Card>
       ) : null}
     </div>

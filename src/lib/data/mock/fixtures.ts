@@ -20,6 +20,7 @@ import type {
   Student,
   SundayAttendance,
   Visitor,
+  VisitorAttendance,
 } from '@/lib/data/types';
 import { FEMALE_FIRST_NAMES, HEARD_FROM, MALE_FIRST_NAMES, OCCUPATIONS, SURNAMES } from './names';
 import { createRandom, pick, randomInt } from './random';
@@ -37,6 +38,7 @@ export interface Dataset {
   classSessions: ClassSession[];
   registerEntries: RegisterEntry[];
   visitors: Visitor[];
+  visitorAttendance: VisitorAttendance[];
   prepSessions: PrepSession[];
   prepAttendance: PrepAttendance[];
   passRequests: PassRequest[];
@@ -267,6 +269,7 @@ export function buildDataset(): Dataset {
   const classSessions: ClassSession[] = [];
   const registerEntries: RegisterEntry[] = [];
   const visitors: Visitor[] = [];
+  const visitorAttendance: VisitorAttendance[] = [];
 
   let sessionIndex = 1;
   let entryIndex = 1;
@@ -321,10 +324,12 @@ export function buildDataset(): Dataset {
         const gender: Gender = random() < 0.5 ? 'male' : 'female';
         const first = pick(random, gender === 'male' ? MALE_FIRST_NAMES : FEMALE_FIRST_NAMES);
         const surname = pick(random, SURNAMES);
+        const visitorId = id('visitor', visitorIndex);
 
         visitors.push({
-          id: id('visitor', visitorIndex),
-          classSessionId: session.id,
+          id: visitorId,
+          classId: cls.id,
+          schoolYearId: schoolYear.id,
           fullName: `${first} ${surname}`,
           phone: `083${String(60000000 + visitorIndex).slice(0, 8)}`,
           email: null,
@@ -332,38 +337,99 @@ export function buildDataset(): Dataset {
           gender,
           heardFrom: pick(random, HEARD_FROM),
           invitedBy: null,
-          visitNumber: 1,
+          firstSeenOn: sessionDate,
           convertedStudentId: null,
           recordedBy: superAdmin.id,
           createdAt: `${sessionDate}T10:15:00.000Z`,
+        });
+        visitorAttendance.push({
+          id: id('visitatt', visitorAttendance.length + 1),
+          visitorId,
+          classSessionId: session.id,
+          attendance: 'present',
+          participationScore: randomInt(random, 6, 16),
+          classworkScore: randomInt(random, 0, 10),
+          recordedBy: superAdmin.id,
+          recordedAt: `${sessionDate}T10:15:00.000Z`,
+          updatedAt: `${sessionDate}T10:15:00.000Z`,
         });
         visitorIndex += 1;
       }
     });
   }
 
-  // A visitor on their third visit, so the conversion call to action is reachable.
+  // One visitor who has attended three Sundays, so the conversion call to action is reachable,
+  // and one who has been marked three times but attended twice, so an absence does not count.
   const adultsA = classes.find((c) => c.id === 'class-adults-a');
   if (adultsA !== undefined) {
-    const adultsSessions = classSessions.filter((s) => s.classId === adultsA.id).slice(0, 3);
+    const adultsSessions = classSessions.filter((s) => s.classId === adultsA.id);
 
-    adultsSessions.forEach((session, visitIndex) => {
-      visitors.push({
-        id: id('visitor', visitorIndex),
+    const convertible = {
+      id: id('visitor', visitorIndex),
+      classId: adultsA.id,
+      schoolYearId: schoolYear.id,
+      fullName: 'Titilayo Aluko',
+      phone: '08099887766',
+      email: 'titilayo.aluko@example.com',
+      address: '12 Oke-Ado Street, Ibadan',
+      gender: 'female' as Gender,
+      heardFrom: 'Invited by a member',
+      invitedBy: 'Grace Adeyemi',
+      firstSeenOn: adultsSessions[0]?.sessionDate ?? YEAR_STARTS_ON,
+      convertedStudentId: null,
+      recordedBy: superAdmin.id,
+      createdAt: `${adultsSessions[0]?.sessionDate ?? YEAR_STARTS_ON}T10:20:00.000Z`,
+    };
+    visitors.push(convertible);
+    visitorIndex += 1;
+
+    adultsSessions.slice(0, 3).forEach((session) => {
+      visitorAttendance.push({
+        id: id('visitatt', visitorAttendance.length + 1),
+        visitorId: convertible.id,
         classSessionId: session.id,
-        fullName: 'Titilayo Aluko',
-        phone: '08099887766',
-        email: 'titilayo.aluko@example.com',
-        address: '12 Oke-Ado Street, Ibadan',
-        gender: 'female',
-        heardFrom: 'Invited by a member',
-        invitedBy: 'Grace Adeyemi',
-        visitNumber: visitIndex + 1,
-        convertedStudentId: null,
+        attendance: 'present',
+        participationScore: randomInt(random, 10, 18),
+        classworkScore: randomInt(random, 4, 12),
         recordedBy: superAdmin.id,
-        createdAt: `${session.sessionDate}T10:20:00.000Z`,
+        recordedAt: `${session.sessionDate}T10:20:00.000Z`,
+        updatedAt: `${session.sessionDate}T10:20:00.000Z`,
       });
-      visitorIndex += 1;
+    });
+
+    const nearly = {
+      id: id('visitor', visitorIndex),
+      classId: adultsA.id,
+      schoolYearId: schoolYear.id,
+      fullName: 'Segun Afolabi',
+      phone: '08055443322',
+      email: null,
+      address: null,
+      gender: 'male' as Gender,
+      heardFrom: 'Neighbour',
+      invitedBy: null,
+      firstSeenOn: adultsSessions[1]?.sessionDate ?? YEAR_STARTS_ON,
+      convertedStudentId: null,
+      recordedBy: superAdmin.id,
+      createdAt: `${adultsSessions[1]?.sessionDate ?? YEAR_STARTS_ON}T10:25:00.000Z`,
+    };
+    visitors.push(nearly);
+    visitorIndex += 1;
+
+    adultsSessions.slice(1, 4).forEach((session, index) => {
+      // Middle Sunday is an absence, so this visitor sits at two attended of three marked.
+      const absent = index === 1;
+      visitorAttendance.push({
+        id: id('visitatt', visitorAttendance.length + 1),
+        visitorId: nearly.id,
+        classSessionId: session.id,
+        attendance: absent ? 'absent' : 'present',
+        participationScore: absent ? 0 : randomInt(random, 8, 15),
+        classworkScore: absent ? 0 : randomInt(random, 3, 10),
+        recordedBy: superAdmin.id,
+        recordedAt: `${session.sessionDate}T10:25:00.000Z`,
+        updatedAt: `${session.sessionDate}T10:25:00.000Z`,
+      });
     });
   }
 
@@ -494,6 +560,7 @@ export function buildDataset(): Dataset {
     classSessions,
     registerEntries,
     visitors,
+    visitorAttendance,
     prepSessions,
     prepAttendance,
     passRequests,

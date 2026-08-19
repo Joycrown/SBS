@@ -1,11 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCheck, ClipboardList, Lock } from 'lucide-react';
+import { CheckCheck, ClipboardList, Lock, UserPlus } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { ClassSession, Quarter, Student, Uuid, Visitor } from '@/lib/data/types';
-import type { RosterRow } from '@/lib/data/repository';
+import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
+import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
 import {
   applyAttendance,
   applyClasswork,
@@ -19,7 +19,7 @@ import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { cn } from '@/lib/utils/cn';
 import { OfferingCard } from './OfferingCard';
 import { VisitorModal } from './VisitorModal';
-import { VisitorsCard, visitorKey } from './VisitorsCard';
+import { VisitorRow } from './VisitorRow';
 import { RegisterRow } from './RegisterRow';
 import { WeekSelector } from './WeekSelector';
 
@@ -31,8 +31,8 @@ interface LoadedState {
   session: ClassSession;
   students: Student[];
   rows: RegisterRowState[];
-  visitors: Visitor[];
-  visitCounts: Map<string, number>;
+  visitors: VisitorRosterRow[];
+  visitorRows: RegisterRowState[];
 }
 
 function toRowState(roster: readonly RosterRow[]): RegisterRowState[] {
@@ -53,6 +53,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(true);
   const [isVisitorModalOpen, setVisitorModalOpen] = useState(false);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
 
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -76,10 +77,9 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           sessions[0];
         if (session === undefined) throw new Error('No sessions for this quarter');
 
-        const [roster, visitors, classVisitors] = await Promise.all([
+        const [roster, visitors] = await Promise.all([
           repository.getRoster(session.id),
           repository.listSessionVisitors(session.id),
-          repository.listClassVisitors(classId),
         ]);
 
         setState({
@@ -89,9 +89,13 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           students: roster.map((entry) => entry.student),
           rows: toRowState(roster),
           visitors,
-          visitCounts: new Map(
-            classVisitors.map((record) => [visitorKey(record.visitor), record.visitCount]),
-          ),
+          visitorRows: visitors.map((row) => ({
+            studentId: row.visitor.id,
+            attendance: row.attendance?.attendance ?? null,
+            participation: row.attendance?.participationScore ?? null,
+            classwork: row.attendance?.classworkScore ?? null,
+            save: 'clean',
+          })),
         });
       } catch (error) {
         setLoadError(error instanceof Error ? error.message : 'Could not load the register');
@@ -199,6 +203,37 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
     [persist],
   );
 
+  const updateVisitorRow = useCallback(
+    (visitorId: string, transform: (row: RegisterRowState) => RegisterRowState) => {
+      setState((current) => {
+        if (current === null) return current;
+
+        let updated: RegisterRowState | null = null;
+        const visitorRows = current.visitorRows.map((row) => {
+          if (row.studentId !== visitorId) return row;
+          updated = transform(row);
+          return updated;
+        });
+
+        const target = updated as RegisterRowState | null;
+        if (target !== null && target.attendance !== null) {
+          void repository.saveVisitorAttendance({
+            visitorId,
+            classSessionId: current.session.id,
+            attendance: target.attendance,
+            participationScore: target.participation ?? 0,
+            classworkScore: target.classwork ?? 0,
+          });
+        }
+
+        return { ...current, visitorRows };
+      });
+    },
+    [repository],
+  );
+
+  // Visitor marks are kept out of the class summary: they are not enrolled, so they must not
+  // move class averages or prize rankings.
   const summary = useMemo(() => (state === null ? null : totals(state.rows)), [state]);
   const isReadOnly = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
 
@@ -296,20 +331,9 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         }}
       />
 
-      <VisitorsCard
-        visitors={state.visitors}
-        visitCounts={state.visitCounts}
-        isReadOnly={isReadOnly}
-        onAdd={() => setVisitorModalOpen(true)}
-        onConvert={async (visitor) => {
-          await repository.convertVisitorToStudent(visitor.id, classId);
-          notify('success', `${visitor.fullName} is now enrolled in this class`);
-          await loadSession(state.session.id);
-        }}
-      />
-
       <VisitorModal
         isOpen={isVisitorModalOpen}
+        classId={classId}
         classSessionId={state.session.id}
         onClose={() => setVisitorModalOpen(false)}
         onSave={async (input) => {
@@ -320,7 +344,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
       />
 
       <Card className={cn('overflow-hidden', isBusy && 'opacity-60')}>
-        {state.rows.length === 0 ? (
+        {state.rows.length === 0 && state.visitors.length === 0 ? (
           <EmptyState
             icon={<ClipboardList className="h-5 w-5" />}
             title="No students enrolled"
@@ -351,7 +375,56 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
                 />
               );
             })}
+
+            {state.visitors.map((entry) => {
+              const row = state.visitorRows.find(
+                (candidate) => candidate.studentId === entry.visitor.id,
+              );
+              if (row === undefined) return null;
+
+              return (
+                <VisitorRow
+                  key={entry.visitor.id}
+                  fullName={entry.visitor.fullName}
+                  attendedCount={entry.attendedCount}
+                  isConvertible={entry.isConvertible}
+                  isConverting={convertingId === entry.visitor.id}
+                  row={row}
+                  isReadOnly={isReadOnly}
+                  onAttendance={(value) =>
+                    updateVisitorRow(entry.visitor.id, (current) => applyAttendance(current, value))
+                  }
+                  onParticipation={(value) =>
+                    updateVisitorRow(entry.visitor.id, (current) =>
+                      applyParticipation(current, value),
+                    )
+                  }
+                  onClasswork={(value) =>
+                    updateVisitorRow(entry.visitor.id, (current) => applyClasswork(current, value))
+                  }
+                  onConvert={() => {
+                    setConvertingId(entry.visitor.id);
+                    void repository
+                      .convertVisitorToStudent(entry.visitor.id, classId)
+                      .then(() => {
+                        notify('success', `${entry.visitor.fullName} is now enrolled`);
+                        return loadSession(state.session.id);
+                      })
+                      .finally(() => setConvertingId(null));
+                  }}
+                />
+              );
+            })}
           </ul>
+        )}
+
+        {isReadOnly ? null : (
+          <div className="border-t border-slate-100 p-3">
+            <Button variant="outline" fullWidth onClick={() => setVisitorModalOpen(true)}>
+              <UserPlus aria-hidden className="h-4 w-4" />
+              Add visitor
+            </Button>
+          </div>
         )}
       </Card>
 

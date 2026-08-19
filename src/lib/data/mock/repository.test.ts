@@ -129,25 +129,26 @@ describe('register', () => {
 });
 
 describe('visitors', () => {
-  it('increments the visit number for a returning visitor', async () => {
+  it('records a visitor as present on the Sunday they were captured', async () => {
     const client = repo();
     const year = await client.getActiveSchoolYear();
     const quarters = await client.listQuarters(year?.id ?? '');
     const sessions = await client.listQuarterSessions('class-youths-a', quarters[0]?.id ?? '');
+    const sessionId = sessions[0]?.id ?? '';
 
-    const first = await client.addVisitor({
-      classSessionId: sessions[0]?.id ?? '',
-      fullName: 'Bisi Okonkwo',
-      phone: '08111222333',
-    });
-    const second = await client.addVisitor({
-      classSessionId: sessions[1]?.id ?? '',
+    const visitor = await client.addVisitor({
+      classId: 'class-youths-a',
+      classSessionId: sessionId,
       fullName: 'Bisi Okonkwo',
       phone: '08111222333',
     });
 
-    expect(first.visitNumber).toBe(1);
-    expect(second.visitNumber).toBe(2);
+    const roster = await client.listSessionVisitors(sessionId);
+    const row = roster.find((r) => r.visitor.id === visitor.id);
+
+    expect(row?.attendance?.attendance).toBe('present');
+    expect(row?.attendedCount).toBe(1);
+    expect(row?.isConvertible).toBe(false);
   });
 
   it('accepts a visitor with only a name', async () => {
@@ -157,32 +158,106 @@ describe('visitors', () => {
     const sessions = await client.listQuarterSessions('class-youths-b', quarters[0]?.id ?? '');
 
     const visitor = await client.addVisitor({
+      classId: 'class-youths-b',
       classSessionId: sessions[0]?.id ?? '',
       fullName: 'Anonymous Guest',
     });
 
     expect(visitor.phone).toBeNull();
-    expect(visitor.visitNumber).toBe(1);
   });
 
-  it('converts a visitor into an enrolled student and keeps the link', async () => {
+  it('carries a visitor onto later sessions so they can be marked again', async () => {
+    const client = repo();
+    const year = await client.getActiveSchoolYear();
+    const quarters = await client.listQuarters(year?.id ?? '');
+    const sessions = await client.listQuarterSessions('class-teenagers-a', quarters[0]?.id ?? '');
+
+    const visitor = await client.addVisitor({
+      classId: 'class-teenagers-a',
+      classSessionId: sessions[0]?.id ?? '',
+      fullName: 'Returning Guest',
+    });
+
+    const later = await client.listSessionVisitors(sessions[2]?.id ?? '');
+    const row = later.find((r) => r.visitor.id === visitor.id);
+
+    expect(row).toBeDefined();
+    expect(row?.attendance).toBeNull();
+  });
+
+  it('does not list a visitor on sessions before they first appeared', async () => {
+    const client = repo();
+    const year = await client.getActiveSchoolYear();
+    const quarters = await client.listQuarters(year?.id ?? '');
+    const sessions = await client.listQuarterSessions('class-children-a', quarters[0]?.id ?? '');
+
+    const visitor = await client.addVisitor({
+      classId: 'class-children-a',
+      classSessionId: sessions[3]?.id ?? '',
+      fullName: 'Late Arrival',
+    });
+
+    const earlier = await client.listSessionVisitors(sessions[1]?.id ?? '');
+    expect(earlier.map((r) => r.visitor.id)).not.toContain(visitor.id);
+  });
+
+  it('scores a visitor like a student and zeroes an absence', async () => {
     const client = repo();
     const year = await client.getActiveSchoolYear();
     const quarters = await client.listQuarters(year?.id ?? '');
     const sessions = await client.listQuarterSessions('class-adults-a', quarters[0]?.id ?? '');
+    const roster = await client.listSessionVisitors(sessions[0]?.id ?? '');
+    const visitorId = roster[0]?.visitor.id ?? '';
 
-    const thirdVisit = (await Promise.all(sessions.map((s) => client.listSessionVisitors(s.id))))
-      .flat()
-      .find((v) => v.visitNumber === 3);
-    if (thirdVisit === undefined) throw new Error('fixture produced no third-visit visitor');
+    const scored = await client.saveVisitorAttendance({
+      visitorId,
+      classSessionId: sessions[0]?.id ?? '',
+      attendance: 'present',
+      participationScore: 99,
+      classworkScore: 99,
+    });
+    expect(scored.participationScore).toBe(20);
+    expect(scored.classworkScore).toBe(15);
 
-    const student = await client.convertVisitorToStudent(thirdVisit.id, 'class-adults-a');
+    const absent = await client.saveVisitorAttendance({
+      visitorId,
+      classSessionId: sessions[0]?.id ?? '',
+      attendance: 'absent',
+      participationScore: 20,
+      classworkScore: 15,
+    });
+    expect(absent.participationScore).toBe(0);
+    expect(absent.classworkScore).toBe(0);
+  });
+
+  it('converts a visitor into an enrolled student and keeps the link', async () => {
+    const client = repo();
+    const records = await client.listClassVisitors('class-adults-a');
+    const convertible = records.find((record) => record.isConvertible);
+    if (convertible === undefined) throw new Error('fixture produced no convertible visitor');
+
+    const student = await client.convertVisitorToStudent(convertible.visitor.id, 'class-adults-a');
 
     expect(student.studentCode).toMatch(/^SBS-2026-ADT-\d{4}$/);
-    expect(student.convertedFromVisitorId).toBe(thirdVisit.id);
+    expect(student.convertedFromVisitorId).toBe(convertible.visitor.id);
 
     const enrollments = await client.listEnrollments(student.id);
     expect(enrollments[0]?.classId).toBe('class-adults-a');
+  });
+
+  it('drops a converted visitor from the visitor roster', async () => {
+    const client = repo();
+    const year = await client.getActiveSchoolYear();
+    const quarters = await client.listQuarters(year?.id ?? '');
+    const sessions = await client.listQuarterSessions('class-adults-a', quarters[0]?.id ?? '');
+    const records = await client.listClassVisitors('class-adults-a');
+    const convertible = records.find((record) => record.isConvertible);
+    if (convertible === undefined) throw new Error('fixture produced no convertible visitor');
+
+    await client.convertVisitorToStudent(convertible.visitor.id, 'class-adults-a');
+
+    const roster = await client.listSessionVisitors(sessions[2]?.id ?? '');
+    expect(roster.map((r) => r.visitor.id)).not.toContain(convertible.visitor.id);
   });
 });
 

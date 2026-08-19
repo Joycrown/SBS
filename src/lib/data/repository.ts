@@ -22,6 +22,7 @@ import type {
   SundayAttendance,
   Uuid,
   Visitor,
+  VisitorAttendance,
 } from './types';
 
 /** A student together with the register entry for the session being viewed. */
@@ -57,11 +58,29 @@ export interface StudentScoreTotals {
   maxPossibleScore: number;
 }
 
-/** A visitor grouped across sessions, so the conversion threshold can be judged per person. */
+/** A visitor with their attendance history, so the conversion threshold can be judged per person. */
 export interface VisitorRecord {
   visitor: Visitor;
-  visitCount: number;
+  /** Sundays actually attended: present or late. Absences do not count toward conversion. */
+  attendedCount: number;
+  sessionsMarked: number;
   isConvertible: boolean;
+}
+
+/** A visitor on one session's register, alongside the enrolled roster. */
+export interface VisitorRosterRow {
+  visitor: Visitor;
+  attendance: VisitorAttendance | null;
+  attendedCount: number;
+  isConvertible: boolean;
+}
+
+export interface SaveVisitorAttendanceInput {
+  visitorId: Uuid;
+  classSessionId: Uuid;
+  attendance: AttendanceStatus;
+  participationScore: number;
+  classworkScore: number;
 }
 
 export interface QuarterClassSummary {
@@ -69,7 +88,6 @@ export interface QuarterClassSummary {
   sessionsTotal: number;
   averageAttendanceRate: number;
   averageScore: number;
-  offeringTotal: number;
   currentSession: ClassSession | null;
   currentSessionRecorded: number;
 }
@@ -99,6 +117,8 @@ export interface SaveRegisterEntryInput {
 }
 
 export interface CreateVisitorInput {
+  classId: Uuid;
+  /** The session they were first seen on; their first attendance row is created from it. */
   classSessionId: Uuid;
   fullName: string;
   phone?: string | null;
@@ -165,11 +185,12 @@ export interface Repository {
   saveRegisterEntry(input: SaveRegisterEntryInput): Promise<RegisterEntry>;
   saveSessionOffering(classSessionId: Uuid, amount: number | null): Promise<ClassSession>;
 
-  listSessionVisitors(classSessionId: Uuid): Promise<Visitor[]>;
+  /** Visitors on this session's register, whether or not they have been marked yet. */
+  listSessionVisitors(classSessionId: Uuid): Promise<VisitorRosterRow[]>;
   addVisitor(input: CreateVisitorInput): Promise<Visitor>;
-  countPriorVisits(phone: string | null, fullName: string): Promise<number>;
+  saveVisitorAttendance(input: SaveVisitorAttendanceInput): Promise<VisitorAttendance>;
   convertVisitorToStudent(visitorId: Uuid, classId: Uuid): Promise<Student>;
-  /** Visitors for a class across the year, one row per person with their visit count. */
+  /** Every visitor for a class this year, with how many Sundays they have attended. */
   listClassVisitors(classId: Uuid): Promise<VisitorRecord[]>;
 
   getQuarterClassSummary(

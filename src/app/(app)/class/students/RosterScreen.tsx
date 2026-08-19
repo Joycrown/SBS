@@ -1,7 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, GraduationCap, History, UserMinus, UserPlus } from 'lucide-react';
+import {
+  AlertTriangle,
+  GraduationCap,
+  History,
+  UserMinus,
+  UserPlus,
+  UserRoundPlus,
+} from 'lucide-react';
 import {
   Badge,
   Button,
@@ -16,7 +23,7 @@ import {
   useToast,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { ClassWithContext, RosterChange } from '@/lib/data/repository';
+import type { ClassWithContext, RosterChange, VisitorRecord } from '@/lib/data/repository';
 import type { EnrollmentEndReason, Student, Uuid } from '@/lib/data/types';
 
 const REMOVAL_REASONS: ReadonlyArray<{ value: EnrollmentEndReason; label: string }> = [
@@ -28,6 +35,8 @@ const REMOVAL_REASONS: ReadonlyArray<{ value: EnrollmentEndReason; label: string
 interface LoadedState {
   context: ClassWithContext;
   roster: Student[];
+  attendedByStudent: Map<string, number>;
+  visitors: VisitorRecord[];
   changes: RosterChange[];
 }
 
@@ -49,12 +58,26 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
       const context = await repository.getClass(classId);
       if (context === null) throw new Error('Class not found');
 
-      const [students, changes] = await Promise.all([
+      const [students, changes, visitors] = await Promise.all([
         repository.listStudents({ classId }),
         repository.listRosterChanges(classId),
+        repository.listClassVisitors(classId),
       ]);
 
-      setState({ context, roster: students.rows, changes });
+      const totals = await Promise.all(
+        students.rows.map(async (student) => {
+          const record = await repository.getStudentTotals(student.id);
+          return [student.id, record.presentCount + record.lateCount] as const;
+        }),
+      );
+
+      setState({
+        context,
+        roster: students.rows,
+        attendedByStudent: new Map(totals),
+        visitors: visitors.filter((record) => record.visitor.convertedStudentId === null),
+        changes,
+      });
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Could not load the roster');
     } finally {
@@ -134,7 +157,11 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
                   <p className="truncate text-sm font-semibold text-slate-900">
                     {student.fullName}
                   </p>
-                  <p className="truncate text-xs text-slate-400">{student.studentCode}</p>
+                  <p className="truncate text-xs text-slate-400">
+                    {student.studentCode} · {state.attendedByStudent.get(student.id) ?? 0}{' '}
+                    {(state.attendedByStudent.get(student.id) ?? 0) === 1 ? 'Sunday' : 'Sundays'}{' '}
+                    attended
+                  </p>
                 </div>
                 <Button
                   variant="danger"
@@ -144,6 +171,49 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
                   <UserMinus aria-hidden className="h-4 w-4" />
                   Remove
                 </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Visitors"
+          subtitle={
+            state.visitors.length === 0
+              ? 'None recorded this year'
+              : `${state.visitors.length} not yet enrolled`
+          }
+        />
+        {state.visitors.length === 0 ? (
+          <EmptyState
+            icon={<UserRoundPlus className="h-5 w-5" />}
+            title="No visitors yet"
+            description="Capture a guest from the register so their visits are tracked."
+          />
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {state.visitors.map((record) => (
+              <li
+                key={record.visitor.id}
+                className="flex items-center justify-between gap-3 px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-slate-900">
+                    {record.visitor.fullName}
+                  </p>
+                  <p className="truncate text-xs text-slate-400">
+                    {record.visitor.phone ?? 'No phone'} · {record.attendedCount} of{' '}
+                    {record.sessionsMarked} {record.sessionsMarked === 1 ? 'Sunday' : 'Sundays'}{' '}
+                    attended
+                  </p>
+                </div>
+                <Badge tone={record.isConvertible ? 'primary' : 'neutral'}>
+                  {record.isConvertible
+                    ? 'Ready to enrol'
+                    : `${record.attendedCount} ${record.attendedCount === 1 ? 'visit' : 'visits'}`}
+                </Badge>
               </li>
             ))}
           </ul>

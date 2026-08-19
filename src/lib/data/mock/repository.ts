@@ -26,13 +26,16 @@ import type {
   SundayAttendance,
   Uuid,
   Visitor,
+  VisitorAttendance,
 } from '@/lib/data/types';
 import type {
   ClassSummary,
   ClassWithContext,
   QuarterClassSummary,
   RosterChange,
+  SaveVisitorAttendanceInput,
   VisitorRecord,
+  VisitorRosterRow,
   CreateStudentInput,
   CreateVisitorInput,
   Paginated,
@@ -292,16 +295,46 @@ export class MockRepository implements Repository {
     return this.settle(session);
   }
 
-  async listSessionVisitors(classSessionId: Uuid): Promise<Visitor[]> {
-    return this.settle(this.data.visitors.filter((v) => v.classSessionId === classSessionId));
+  async listSessionVisitors(classSessionId: Uuid): Promise<VisitorRosterRow[]> {
+    const session = this.data.classSessions.find((s) => s.id === classSessionId);
+    if (session === undefined) return this.settle([]);
+
+    const rows = this.data.visitors
+      .filter((v) => v.classId === session.classId && v.convertedStudentId === null)
+      .filter((v) => v.firstSeenOn <= session.sessionDate)
+      .map<VisitorRosterRow>((visitor) => ({
+        visitor,
+        attendance:
+          this.data.visitorAttendance.find(
+            (a) => a.visitorId === visitor.id && a.classSessionId === classSessionId,
+          ) ?? null,
+        attendedCount: this.attendedCount(visitor.id),
+        isConvertible: this.attendedCount(visitor.id) >= CONVERSION_THRESHOLD,
+      }))
+      .sort((a, b) => a.visitor.fullName.localeCompare(b.visitor.fullName));
+
+    return this.settle(rows);
+  }
+
+  private attendedCount(visitorId: Uuid): number {
+    return this.data.visitorAttendance.filter(
+      (a) => a.visitorId === visitorId && a.attendance !== 'absent',
+    ).length;
   }
 
   async addVisitor(input: CreateVisitorInput): Promise<Visitor> {
-    const priorVisits = await this.countPriorVisits(input.phone ?? null, input.fullName);
+    this.assertWritesAllowed();
+
+    const session = this.data.classSessions.find((s) => s.id === input.classSessionId);
+    if (session === undefined) throw new Error(`Unknown class session: ${input.classSessionId}`);
+
+    const year = this.data.schoolYears.find((y) => y.status === 'active');
+    if (year === undefined) throw new Error('No active school year');
 
     const created: Visitor = {
       id: this.nextId('visitor'),
-      classSessionId: input.classSessionId,
+      classId: input.classId,
+      schoolYearId: year.id,
       fullName: input.fullName,
       phone: input.phone ?? null,
       email: input.email ?? null,
@@ -309,26 +342,62 @@ export class MockRepository implements Repository {
       gender: input.gender ?? null,
       heardFrom: input.heardFrom ?? null,
       invitedBy: input.invitedBy ?? null,
-      visitNumber: priorVisits + 1,
+      firstSeenOn: session.sessionDate,
       convertedStudentId: null,
       recordedBy: this.options.actingProfileId ?? 'profile-0001',
       createdAt: this.now(),
     };
 
     this.data.visitors.push(created);
+    // Capturing a visitor records them present on the Sunday they were seen.
+    this.data.visitorAttendance.push({
+      id: this.nextId('visitatt'),
+      visitorId: created.id,
+      classSessionId: input.classSessionId,
+      attendance: 'present',
+      participationScore: 0,
+      classworkScore: 0,
+      recordedBy: created.recordedBy,
+      recordedAt: this.now(),
+      updatedAt: this.now(),
+    });
+
     return this.settle(created);
   }
 
-  async countPriorVisits(phone: string | null, fullName: string): Promise<number> {
-    const normalised = fullName.trim().toLowerCase();
+  async saveVisitorAttendance(input: SaveVisitorAttendanceInput): Promise<VisitorAttendance> {
+    this.assertWritesAllowed();
 
-    return this.settle(
-      this.data.visitors.filter((v) =>
-        phone !== null && v.phone !== null
-          ? v.phone === phone
-          : v.fullName.trim().toLowerCase() === normalised,
-      ).length,
+    const absent = input.attendance === 'absent';
+    const participation = absent ? 0 : clamp(input.participationScore, MAX_PARTICIPATION);
+    const classwork = absent ? 0 : clamp(input.classworkScore, MAX_CLASSWORK);
+
+    const existing = this.data.visitorAttendance.find(
+      (a) => a.visitorId === input.visitorId && a.classSessionId === input.classSessionId,
     );
+
+    if (existing !== undefined) {
+      existing.attendance = input.attendance;
+      existing.participationScore = participation;
+      existing.classworkScore = classwork;
+      existing.updatedAt = this.now();
+      return this.settle(existing);
+    }
+
+    const created: VisitorAttendance = {
+      id: this.nextId('visitatt'),
+      visitorId: input.visitorId,
+      classSessionId: input.classSessionId,
+      attendance: input.attendance,
+      participationScore: participation,
+      classworkScore: classwork,
+      recordedBy: this.options.actingProfileId ?? 'profile-0001',
+      recordedAt: this.now(),
+      updatedAt: this.now(),
+    };
+
+    this.data.visitorAttendance.push(created);
+    return this.settle(created);
   }
 
   async convertVisitorToStudent(visitorId: Uuid, classId: Uuid): Promise<Student> {
@@ -355,47 +424,27 @@ export class MockRepository implements Repository {
 
     student.convertedFromVisitorId = visitor.id;
 
-    for (const record of this.data.visitors) {
-      if (record.phone !== null && record.phone === visitor.phone) {
-        record.convertedStudentId = student.id;
-      }
-    }
     visitor.convertedStudentId = student.id;
 
     return this.settle(student);
   }
 
   async listClassVisitors(classId: Uuid): Promise<VisitorRecord[]> {
-    const sessionIds = new Set(
-      this.data.classSessions.filter((s) => s.classId === classId).map((s) => s.id),
-    );
+    const records = this.data.visitors
+      .filter((v) => v.classId === classId)
+      .map<VisitorRecord>((visitor) => {
+        const marks = this.data.visitorAttendance.filter((a) => a.visitorId === visitor.id);
+        const attended = marks.filter((a) => a.attendance !== 'absent').length;
 
-    const grouped = new Map<string, Visitor[]>();
-    for (const visitor of this.data.visitors) {
-      if (!sessionIds.has(visitor.classSessionId)) continue;
+        return {
+          visitor,
+          attendedCount: attended,
+          sessionsMarked: marks.length,
+          isConvertible: attended >= CONVERSION_THRESHOLD && visitor.convertedStudentId === null,
+        };
+      });
 
-      const key = visitor.phone ?? visitor.fullName.trim().toLowerCase();
-      grouped.set(key, [...(grouped.get(key) ?? []), visitor]);
-    }
-
-    const records = [...grouped.values()].flatMap<VisitorRecord>((visits) => {
-      const ordered = [...visits].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-      const latest = ordered[ordered.length - 1];
-      if (latest === undefined) return [];
-
-      return [
-        {
-          visitor: latest,
-          visitCount: ordered.length,
-          isConvertible:
-            ordered.length >= CONVERSION_THRESHOLD && latest.convertedStudentId === null,
-        },
-      ];
-    });
-
-    return this.settle(
-      records.sort((a, b) => b.visitor.createdAt.localeCompare(a.visitor.createdAt)),
-    );
+    return this.settle(records.sort((a, b) => b.attendedCount - a.attendedCount));
   }
 
   async getQuarterClassSummary(
@@ -415,11 +464,9 @@ export class MockRepository implements Repository {
     let attendedSum = 0;
     let scoreSum = 0;
     let entryCount = 0;
-    let offeringTotal = 0;
 
     for (const session of sessions) {
       const entries = this.data.registerEntries.filter((r) => r.classSessionId === session.id);
-      offeringTotal += session.offeringAmount ?? 0;
       if (entries.length === 0) continue;
 
       recordedSessions += 1;
@@ -448,7 +495,6 @@ export class MockRepository implements Repository {
       averageAttendanceRate:
         recordedSessions === 0 || enrolled === 0 ? 0 : attendedSum / (recordedSessions * enrolled),
       averageScore: entryCount === 0 ? 0 : scoreSum / entryCount,
-      offeringTotal,
       currentSession,
       currentSessionRecorded:
         currentSession === null
