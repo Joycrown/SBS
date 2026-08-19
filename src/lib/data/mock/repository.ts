@@ -1,0 +1,764 @@
+import {
+  MAX_CLASSWORK,
+  MAX_PARTICIPATION,
+  MAX_SESSION_SCORE,
+  sessionScore,
+} from '@/lib/domain/scoring';
+import { studentCode } from '@/lib/domain/studentCode';
+import type {
+  AttendanceStatus,
+  Category,
+  CategoryCode,
+  ClassAssignment,
+  ClassPosition,
+  ClassSession,
+  DateOnly,
+  Enrollment,
+  EnrollmentEndReason,
+  PassRequest,
+  PrepAttendance,
+  PrepSession,
+  Profile,
+  Quarter,
+  RegisterEntry,
+  SchoolYear,
+  Student,
+  SundayAttendance,
+  Uuid,
+  Visitor,
+} from '@/lib/data/types';
+import type {
+  ClassSummary,
+  ClassWithContext,
+  CreateStudentInput,
+  CreateVisitorInput,
+  Paginated,
+  Repository,
+  RosterRow,
+  SaveRegisterEntryInput,
+  SessionUser,
+  StudentQuery,
+  StudentScoreTotals,
+  WorkerPrepStanding,
+} from '@/lib/data/repository';
+import { buildDataset, type Dataset } from './fixtures';
+
+const DEFAULT_LATENCY_MS = 120;
+
+export interface MockOptions {
+  latencyMs?: number;
+  /** When set, every call rejects — used to exercise error states. */
+  failAll?: boolean;
+  /** Profile the session resolves to. Defaults to the Super Admin. */
+  actingProfileId?: Uuid;
+}
+
+export class MockRepository implements Repository {
+  private readonly data: Dataset;
+  private readonly options: MockOptions;
+  private sequence = 0;
+
+  constructor(options: MockOptions = {}) {
+    this.data = buildDataset();
+    this.options = options;
+  }
+
+  private async settle<T>(value: T): Promise<T> {
+    const latency = this.options.latencyMs ?? DEFAULT_LATENCY_MS;
+    if (latency > 0) {
+      await new Promise((resolve) => setTimeout(resolve, latency));
+    }
+    if (this.options.failAll === true) {
+      throw new Error('Mock repository is configured to fail');
+    }
+    return value;
+  }
+
+  private nextId(prefix: string): string {
+    this.sequence += 1;
+    return `${prefix}-new-${this.sequence}`;
+  }
+
+  private now(): string {
+    return '2026-09-13T10:00:00.000Z';
+  }
+
+  async getSessionUser(): Promise<SessionUser | null> {
+    const profileId = this.options.actingProfileId ?? 'profile-0001';
+    const profile = this.data.profiles.find((p) => p.id === profileId);
+    if (profile === undefined) return this.settle(null);
+
+    return this.settle({
+      profile,
+      roles: this.data.profileRoles.filter((r) => r.profileId === profile.id).map((r) => r.role),
+      assignment: this.data.classAssignments.find((a) => a.profileId === profile.id) ?? null,
+    });
+  }
+
+  async getActiveSchoolYear(): Promise<SchoolYear | null> {
+    return this.settle(this.data.schoolYears.find((y) => y.status === 'active') ?? null);
+  }
+
+  async listSchoolYears(): Promise<SchoolYear[]> {
+    return this.settle([...this.data.schoolYears]);
+  }
+
+  async listQuarters(schoolYearId: Uuid): Promise<Quarter[]> {
+    return this.settle(
+      this.data.quarters
+        .filter((q) => q.schoolYearId === schoolYearId)
+        .sort((a, b) => a.ordinal - b.ordinal),
+    );
+  }
+
+  async getCurrentQuarter(schoolYearId: Uuid, on: DateOnly): Promise<Quarter | null> {
+    const quarters = this.data.quarters.filter((q) => q.schoolYearId === schoolYearId);
+    const match = quarters.find((q) => q.startsOn <= on && on <= q.endsOn);
+    return this.settle(match ?? quarters[0] ?? null);
+  }
+
+  async listCategories(): Promise<Category[]> {
+    return this.settle([...this.data.categories].sort((a, b) => a.displayOrder - b.displayOrder));
+  }
+
+  async listClasses(schoolYearId: Uuid, categoryId?: Uuid): Promise<ClassWithContext[]> {
+    const rows = this.data.classes
+      .filter((c) => c.schoolYearId === schoolYearId && !c.isArchived)
+      .filter((c) => categoryId === undefined || c.categoryId === categoryId)
+      .map((cls) => this.decorateClass(cls.id))
+      .filter((row): row is ClassWithContext => row !== null);
+
+    return this.settle(rows);
+  }
+
+  async getClass(classId: Uuid): Promise<ClassWithContext | null> {
+    return this.settle(this.decorateClass(classId));
+  }
+
+  private decorateClass(classId: Uuid): ClassWithContext | null {
+    const cls = this.data.classes.find((c) => c.id === classId);
+    if (cls === undefined) return null;
+
+    const category = this.data.categories.find((c) => c.id === cls.categoryId);
+    if (category === undefined) return null;
+
+    const assignments = this.data.classAssignments
+      .filter((a) => a.classId === cls.id)
+      .flatMap((assignment) => {
+        const profile = this.data.profiles.find((p) => p.id === assignment.profileId);
+        return profile === undefined ? [] : [{ assignment, profile }];
+      });
+
+    return {
+      class: cls,
+      category,
+      assignments,
+      enrolledCount: this.data.enrollments.filter((e) => e.classId === cls.id && e.endedOn === null)
+        .length,
+    };
+  }
+
+  async listQuarterSessions(classId: Uuid, quarterId: Uuid): Promise<ClassSession[]> {
+    return this.settle(
+      this.data.classSessions
+        .filter((s) => s.classId === classId && s.quarterId === quarterId)
+        .sort((a, b) => a.weekOrdinal - b.weekOrdinal),
+    );
+  }
+
+  async getClassSession(classSessionId: Uuid): Promise<ClassSession | null> {
+    return this.settle(this.data.classSessions.find((s) => s.id === classSessionId) ?? null);
+  }
+
+  async getSessionForDate(classId: Uuid, on: DateOnly): Promise<ClassSession | null> {
+    return this.settle(
+      this.data.classSessions.find((s) => s.classId === classId && s.sessionDate === on) ?? null,
+    );
+  }
+
+  async getRoster(classSessionId: Uuid): Promise<RosterRow[]> {
+    const session = this.data.classSessions.find((s) => s.id === classSessionId);
+    if (session === undefined) return this.settle([]);
+
+    const rows = this.data.enrollments
+      .filter((e) => e.classId === session.classId && e.endedOn === null)
+      .flatMap<RosterRow>((enrollment) => {
+        const student = this.data.students.find((s) => s.id === enrollment.studentId);
+        if (student === undefined) return [];
+
+        return [
+          {
+            student,
+            enrollment,
+            entry:
+              this.data.registerEntries.find(
+                (r) => r.classSessionId === classSessionId && r.studentId === student.id,
+              ) ?? null,
+          },
+        ];
+      })
+      .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
+
+    return this.settle(rows);
+  }
+
+  async getClassSummary(classSessionId: Uuid): Promise<ClassSummary> {
+    const session = this.data.classSessions.find((s) => s.id === classSessionId);
+    const roster = session
+      ? this.data.enrollments.filter((e) => e.classId === session.classId && e.endedOn === null)
+      : [];
+    const entries = this.data.registerEntries.filter((r) => r.classSessionId === classSessionId);
+
+    const totals = entries.reduce(
+      (acc, entry) => {
+        acc[entry.attendance] += 1;
+        acc.score += sessionScore({
+          attendance: entry.attendance,
+          participation: entry.participationScore,
+          classwork: entry.classworkScore,
+        });
+        return acc;
+      },
+      { present: 0, late: 0, absent: 0, score: 0 },
+    );
+
+    return this.settle({
+      present: totals.present,
+      late: totals.late,
+      absent: totals.absent,
+      unrecorded: roster.length - entries.length,
+      averageScore: entries.length === 0 ? 0 : totals.score / entries.length,
+      offeringAmount: session?.offeringAmount ?? null,
+    });
+  }
+
+  async saveRegisterEntry(input: SaveRegisterEntryInput): Promise<RegisterEntry> {
+    const absent = input.attendance === 'absent';
+    const participation = absent ? 0 : clamp(input.participationScore, MAX_PARTICIPATION);
+    const classwork = absent ? 0 : clamp(input.classworkScore, MAX_CLASSWORK);
+
+    const existing = this.data.registerEntries.find(
+      (r) => r.classSessionId === input.classSessionId && r.studentId === input.studentId,
+    );
+
+    if (existing !== undefined) {
+      existing.attendance = input.attendance;
+      existing.participationScore = participation;
+      existing.classworkScore = classwork;
+      existing.updatedAt = this.now();
+      return this.settle(existing);
+    }
+
+    const created: RegisterEntry = {
+      id: this.nextId('entry'),
+      classSessionId: input.classSessionId,
+      studentId: input.studentId,
+      attendance: input.attendance,
+      participationScore: participation,
+      classworkScore: classwork,
+      recordedBy: this.options.actingProfileId ?? 'profile-0001',
+      recordedAt: this.now(),
+      updatedAt: this.now(),
+    };
+
+    this.data.registerEntries.push(created);
+    return this.settle(created);
+  }
+
+  async saveSessionOffering(classSessionId: Uuid, amount: number | null): Promise<ClassSession> {
+    const session = this.data.classSessions.find((s) => s.id === classSessionId);
+    if (session === undefined) throw new Error(`Unknown class session: ${classSessionId}`);
+    if (amount !== null && amount < 0) throw new Error('Offering cannot be negative');
+
+    session.offeringAmount = amount;
+    return this.settle(session);
+  }
+
+  async listSessionVisitors(classSessionId: Uuid): Promise<Visitor[]> {
+    return this.settle(this.data.visitors.filter((v) => v.classSessionId === classSessionId));
+  }
+
+  async addVisitor(input: CreateVisitorInput): Promise<Visitor> {
+    const priorVisits = await this.countPriorVisits(input.phone ?? null, input.fullName);
+
+    const created: Visitor = {
+      id: this.nextId('visitor'),
+      classSessionId: input.classSessionId,
+      fullName: input.fullName,
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+      address: input.address ?? null,
+      gender: input.gender ?? null,
+      heardFrom: input.heardFrom ?? null,
+      invitedBy: input.invitedBy ?? null,
+      visitNumber: priorVisits + 1,
+      convertedStudentId: null,
+      recordedBy: this.options.actingProfileId ?? 'profile-0001',
+      createdAt: this.now(),
+    };
+
+    this.data.visitors.push(created);
+    return this.settle(created);
+  }
+
+  async countPriorVisits(phone: string | null, fullName: string): Promise<number> {
+    const normalised = fullName.trim().toLowerCase();
+
+    return this.settle(
+      this.data.visitors.filter((v) =>
+        phone !== null && v.phone !== null
+          ? v.phone === phone
+          : v.fullName.trim().toLowerCase() === normalised,
+      ).length,
+    );
+  }
+
+  async convertVisitorToStudent(visitorId: Uuid, classId: Uuid): Promise<Student> {
+    const visitor = this.data.visitors.find((v) => v.id === visitorId);
+    if (visitor === undefined) throw new Error(`Unknown visitor: ${visitorId}`);
+
+    const cls = this.data.classes.find((c) => c.id === classId);
+    if (cls === undefined) throw new Error(`Unknown class: ${classId}`);
+
+    const category = this.data.categories.find((c) => c.id === cls.categoryId);
+    if (category === undefined) throw new Error(`Class ${classId} has no category`);
+
+    const student = await this.createStudentInternal(
+      {
+        fullName: visitor.fullName,
+        gender: visitor.gender ?? 'male',
+        categoryCode: category.code,
+        phone: visitor.phone,
+        email: visitor.email,
+        address: visitor.address,
+      },
+      classId,
+    );
+
+    student.convertedFromVisitorId = visitor.id;
+
+    for (const record of this.data.visitors) {
+      if (record.phone !== null && record.phone === visitor.phone) {
+        record.convertedStudentId = student.id;
+      }
+    }
+    visitor.convertedStudentId = student.id;
+
+    return this.settle(student);
+  }
+
+  async listStudents(query: StudentQuery): Promise<Paginated<Student>> {
+    const search = query.search?.trim().toLowerCase() ?? '';
+    const openEnrollments = this.data.enrollments.filter((e) => e.endedOn === null);
+
+    const classIdsForCategory = new Set(
+      this.data.classes
+        .filter((c) => query.categoryId === undefined || c.categoryId === query.categoryId)
+        .map((c) => c.id),
+    );
+
+    const matches = this.data.students.filter((student) => {
+      if (query.includeInactive !== true && !student.isActive) return false;
+
+      if (search.length > 0) {
+        const hit =
+          student.fullName.toLowerCase().includes(search) ||
+          student.studentCode.toLowerCase() === search;
+        if (!hit) return false;
+      }
+
+      const enrollment = openEnrollments.find((e) => e.studentId === student.id);
+      if (query.classId !== undefined) {
+        return enrollment?.classId === query.classId;
+      }
+      if (query.categoryId !== undefined) {
+        return enrollment !== undefined && classIdsForCategory.has(enrollment.classId);
+      }
+      return true;
+    });
+
+    const offset = query.offset ?? 0;
+    const limit = query.limit ?? matches.length;
+
+    return this.settle({
+      rows: matches
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        .slice(offset, offset + limit),
+      total: matches.length,
+    });
+  }
+
+  async getStudent(studentId: Uuid): Promise<Student | null> {
+    return this.settle(this.data.students.find((s) => s.id === studentId) ?? null);
+  }
+
+  async createStudent(input: CreateStudentInput, classId: Uuid): Promise<Student> {
+    return this.settle(await this.createStudentInternal(input, classId));
+  }
+
+  private async createStudentInternal(input: CreateStudentInput, classId: Uuid): Promise<Student> {
+    const year = this.data.schoolYears.find((y) => y.status === 'active');
+    if (year === undefined) throw new Error('No active school year');
+
+    const sequence = this.nextSequenceFor(input.categoryCode);
+    const yearStart = Number(year.startsOn.slice(0, 4));
+
+    const student: Student = {
+      id: this.nextId('student'),
+      studentCode: studentCode(input.categoryCode, yearStart, sequence),
+      fullName: input.fullName,
+      gender: input.gender,
+      dobDay: input.dobDay ?? null,
+      dobMonth: input.dobMonth ?? null,
+      dobYear: input.dobYear ?? null,
+      phone: input.phone ?? null,
+      email: input.email ?? null,
+      address: input.address ?? null,
+      occupation: input.occupation ?? null,
+      guardianName: input.guardianName ?? null,
+      guardianPhone: input.guardianPhone ?? null,
+      isActive: true,
+      convertedFromVisitorId: null,
+      createdAt: this.now(),
+    };
+
+    this.data.students.push(student);
+    this.data.enrollments.push({
+      id: this.nextId('enrollment'),
+      studentId: student.id,
+      classId,
+      schoolYearId: year.id,
+      startedOn: this.now().slice(0, 10),
+      endedOn: null,
+      endReason: null,
+      createdAt: this.now(),
+    });
+
+    return student;
+  }
+
+  private nextSequenceFor(category: CategoryCode): number {
+    const prefix = studentCode(category, 0, 0).split('-')[2] ?? '';
+    const used = this.data.students
+      .filter((s) => s.studentCode.includes(`-${prefix}-`))
+      .map((s) => Number(s.studentCode.split('-').at(-1) ?? 0));
+
+    return Math.max(0, ...used) + 1;
+  }
+
+  async listEnrollments(studentId: Uuid): Promise<Enrollment[]> {
+    return this.settle(this.data.enrollments.filter((e) => e.studentId === studentId));
+  }
+
+  async enrollStudent(studentId: Uuid, classId: Uuid): Promise<Enrollment> {
+    const year = this.data.schoolYears.find((y) => y.status === 'active');
+    if (year === undefined) throw new Error('No active school year');
+
+    const open = this.data.enrollments.find(
+      (e) => e.studentId === studentId && e.schoolYearId === year.id && e.endedOn === null,
+    );
+    if (open !== undefined) {
+      throw new Error('Student already has an open enrollment this year');
+    }
+
+    const created: Enrollment = {
+      id: this.nextId('enrollment'),
+      studentId,
+      classId,
+      schoolYearId: year.id,
+      startedOn: this.now().slice(0, 10),
+      endedOn: null,
+      endReason: null,
+      createdAt: this.now(),
+    };
+
+    this.data.enrollments.push(created);
+    return this.settle(created);
+  }
+
+  async endEnrollment(enrollmentId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment> {
+    const enrollment = this.data.enrollments.find((e) => e.id === enrollmentId);
+    if (enrollment === undefined) throw new Error(`Unknown enrollment: ${enrollmentId}`);
+
+    enrollment.endedOn = this.now().slice(0, 10);
+    enrollment.endReason = reason;
+    return this.settle(enrollment);
+  }
+
+  async getStudentTotals(studentId: Uuid, quarterId?: Uuid): Promise<StudentScoreTotals> {
+    const sessionIds = new Set(
+      this.data.classSessions
+        .filter((s) => quarterId === undefined || s.quarterId === quarterId)
+        .map((s) => s.id),
+    );
+
+    const entries = this.data.registerEntries.filter(
+      (r) => r.studentId === studentId && sessionIds.has(r.classSessionId),
+    );
+
+    const totals = entries.reduce(
+      (acc, entry) => {
+        acc[entry.attendance] += 1;
+        acc.score += sessionScore({
+          attendance: entry.attendance,
+          participation: entry.participationScore,
+          classwork: entry.classworkScore,
+        });
+        return acc;
+      },
+      { present: 0, late: 0, absent: 0, score: 0 },
+    );
+
+    return this.settle({
+      studentId,
+      sessionsRecorded: entries.length,
+      presentCount: totals.present,
+      lateCount: totals.late,
+      absentCount: totals.absent,
+      totalScore: totals.score,
+      maxPossibleScore: entries.length * MAX_SESSION_SCORE,
+    });
+  }
+
+  async listWorkforce(
+    schoolYearId: Uuid,
+  ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>> {
+    const workforceIds = new Set(
+      this.data.profileRoles.filter((r) => r.role === 'workforce').map((r) => r.profileId),
+    );
+
+    return this.settle(
+      this.data.profiles
+        .filter((p) => workforceIds.has(p.id))
+        .map((profile) => ({
+          profile,
+          assignment:
+            this.data.classAssignments.find(
+              (a) => a.profileId === profile.id && a.schoolYearId === schoolYearId,
+            ) ?? null,
+        })),
+    );
+  }
+
+  async getProfile(profileId: Uuid): Promise<Profile | null> {
+    return this.settle(this.data.profiles.find((p) => p.id === profileId) ?? null);
+  }
+
+  async assignToClass(
+    profileId: Uuid,
+    classId: Uuid,
+    position: ClassPosition,
+  ): Promise<ClassAssignment> {
+    const year = this.data.schoolYears.find((y) => y.status === 'active');
+    if (year === undefined) throw new Error('No active school year');
+
+    const existing = this.data.classAssignments.find(
+      (a) => a.profileId === profileId && a.schoolYearId === year.id,
+    );
+    if (existing !== undefined) {
+      throw new Error('Profile is already assigned to a class this year');
+    }
+
+    const created: ClassAssignment = {
+      id: this.nextId('assignment'),
+      classId,
+      profileId,
+      schoolYearId: year.id,
+      position,
+      createdAt: this.now(),
+    };
+
+    this.data.classAssignments.push(created);
+    return this.settle(created);
+  }
+
+  async listPrepSessions(schoolYearId: Uuid): Promise<PrepSession[]> {
+    return this.settle(
+      this.data.prepSessions
+        .filter((s) => s.schoolYearId === schoolYearId)
+        .sort((a, b) => a.sessionDate.localeCompare(b.sessionDate)),
+    );
+  }
+
+  async getPrepSession(prepSessionId: Uuid): Promise<PrepSession | null> {
+    return this.settle(this.data.prepSessions.find((s) => s.id === prepSessionId) ?? null);
+  }
+
+  async listPrepAttendance(prepSessionId: Uuid): Promise<PrepAttendance[]> {
+    return this.settle(this.data.prepAttendance.filter((a) => a.prepSessionId === prepSessionId));
+  }
+
+  async markPrepAttendance(
+    prepSessionId: Uuid,
+    profileId: Uuid,
+    status: AttendanceStatus,
+  ): Promise<PrepAttendance> {
+    const existing = this.data.prepAttendance.find(
+      (a) => a.prepSessionId === prepSessionId && a.profileId === profileId,
+    );
+
+    if (existing !== undefined) {
+      if (existing.source === 'self_checkin' || existing.source === 'webhook') {
+        throw new Error('Self check-in attendance cannot be overridden manually');
+      }
+      existing.status = status;
+      existing.markedBy = this.options.actingProfileId ?? 'profile-0001';
+      return this.settle(existing);
+    }
+
+    const created: PrepAttendance = {
+      id: this.nextId('prepatt'),
+      prepSessionId,
+      profileId,
+      status,
+      minutesPresent: 0,
+      freeThursdayUsed: false,
+      source: 'manual',
+      markedBy: this.options.actingProfileId ?? 'profile-0001',
+      recordedAt: this.now(),
+    };
+
+    this.data.prepAttendance.push(created);
+    return this.settle(created);
+  }
+
+  async getPrepStanding(profileId: Uuid, schoolYearId: Uuid): Promise<WorkerPrepStanding> {
+    const year = this.data.schoolYears.find((y) => y.id === schoolYearId);
+    const profile = this.data.profiles.find((p) => p.id === profileId);
+    const allowance = year?.freeThursdayAllowance ?? 0;
+
+    if (profile?.isAlwaysRemote === true) {
+      return this.settle({
+        profileId,
+        allowance: 0,
+        used: 0,
+        remaining: 0,
+        isExempt: true,
+      });
+    }
+
+    const sessionIds = new Set(
+      this.data.prepSessions
+        .filter((s) => s.schoolYearId === schoolYearId && s.mode !== 'combined')
+        .map((s) => s.id),
+    );
+
+    const used = this.data.passRequests.filter(
+      (r) => r.profileId === profileId && r.consumedAllowance && sessionIds.has(r.prepSessionId),
+    ).length;
+
+    return this.settle({
+      profileId,
+      allowance,
+      used,
+      remaining: Math.max(0, allowance - used),
+      isExempt: false,
+    });
+  }
+
+  async listPassRequests(prepSessionId: Uuid): Promise<PassRequest[]> {
+    return this.settle(this.data.passRequests.filter((r) => r.prepSessionId === prepSessionId));
+  }
+
+  async requestFreeThursday(prepSessionId: Uuid, profileId: Uuid): Promise<PassRequest> {
+    const session = this.data.prepSessions.find((s) => s.id === prepSessionId);
+    if (session === undefined) throw new Error(`Unknown prep session: ${prepSessionId}`);
+
+    const standing = await this.getPrepStanding(profileId, session.schoolYearId);
+    if (standing.isExempt) throw new Error('Always-remote workers do not use passes');
+    if (standing.remaining <= 0) throw new Error('No free Thursdays remaining');
+
+    const created: PassRequest = {
+      id: this.nextId('pass'),
+      prepSessionId,
+      profileId,
+      status: 'requested',
+      consumedAllowance: true,
+      grantedBy: null,
+      requestedAt: this.now(),
+    };
+
+    this.data.passRequests.push(created);
+    return this.settle(created);
+  }
+
+  async grantExtraPass(
+    prepSessionId: Uuid,
+    profileId: Uuid,
+    grantedBy: Uuid,
+  ): Promise<PassRequest> {
+    const session = this.data.prepSessions.find((s) => s.id === prepSessionId);
+    if (session === undefined) throw new Error(`Unknown prep session: ${prepSessionId}`);
+
+    const year = this.data.schoolYears.find((y) => y.id === session.schoolYearId);
+    const allowance = year?.weeklyGrantAllowance ?? 0;
+
+    if ((await this.countWeeklyGrants(prepSessionId)) >= allowance) {
+      throw new Error(`Weekly grant allowance of ${allowance} is exhausted`);
+    }
+
+    const created: PassRequest = {
+      id: this.nextId('pass'),
+      prepSessionId,
+      profileId,
+      status: 'granted',
+      consumedAllowance: false,
+      grantedBy,
+      requestedAt: this.now(),
+    };
+
+    this.data.passRequests.push(created);
+    return this.settle(created);
+  }
+
+  async countWeeklyGrants(prepSessionId: Uuid): Promise<number> {
+    return this.settle(
+      this.data.passRequests.filter(
+        (r) => r.prepSessionId === prepSessionId && r.grantedBy !== null,
+      ).length,
+    );
+  }
+
+  async listSundayAttendance(schoolYearId: Uuid, on: DateOnly): Promise<SundayAttendance[]> {
+    return this.settle(
+      this.data.sundayAttendance.filter(
+        (a) => a.schoolYearId === schoolYearId && a.sessionDate === on,
+      ),
+    );
+  }
+
+  async markSundayAttendance(
+    schoolYearId: Uuid,
+    profileId: Uuid,
+    on: DateOnly,
+    status: AttendanceStatus,
+  ): Promise<SundayAttendance> {
+    const existing = this.data.sundayAttendance.find(
+      (a) => a.profileId === profileId && a.sessionDate === on,
+    );
+
+    if (existing !== undefined) {
+      existing.status = status;
+      return this.settle(existing);
+    }
+
+    const created: SundayAttendance = {
+      id: this.nextId('sunatt'),
+      schoolYearId,
+      quarterId: null,
+      profileId,
+      sessionDate: on,
+      status,
+      markedBy: this.options.actingProfileId ?? 'profile-0001',
+      recordedAt: this.now(),
+    };
+
+    this.data.sundayAttendance.push(created);
+    return this.settle(created);
+  }
+}
+
+function clamp(value: number, max: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return Math.min(Math.trunc(value), max);
+}
