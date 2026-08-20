@@ -1,0 +1,41 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run:*)",
+      "Bash(npm test:*)",
+      "Bash(npm ci)",
+      "Bash(npm install)",
+      "Bash(npm ls:*)",
+      "Bash(npm view:*)",
+      "Bash(npm pkg:*)",
+      "Bash(npm audit:*)",
+      "Bash(npx prettier:*)",
+      "Bash(npx tsc:*)",
+      "Bash(npx vitest:*)",
+      "Bash(npx eslint:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git mv:*)",
+      "Bash(git rm:*)",
+      "Bash(git config --get:*)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
+      "Bash(mkdir:*)",
+      "Bash(sleep:*)",
+      "Bash(taskkill //F //IM node.exe)",
+      "Bash(curl -s:*)",
+      "Bash(node /tmp/pw/:*)",
+      "Bash(node C:/Users/USER/AppData/Local/Temp/pw/:*)",
+      "Read(//c/Joycrown/SBS/**)",
+      "Read(//c/Users/USER/AppData/Local/Temp/shots/**)",
+      "Read(//c/Joycrown/EGC2025/**)",
+      "Edit(//c/Joycrown/SBS/**)",
+      "Write(//c/Joycrown/SBS/**)"
+    ],
+    "deny": ["Bash(git push:*)", "Bash(rm -rf /:*)", "Read(./.env)", "Read(./.env.*)"]
+  }
+}
