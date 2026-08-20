@@ -31,8 +31,11 @@ import type {
 import type {
   ClassSummary,
   ClassWithContext,
+  ImportCandidate,
+  ImportOutcome,
   QuarterClassSummary,
   RosterChange,
+  StudentDetail,
   SaveVisitorAttendanceInput,
   VisitorRecord,
   VisitorRosterRow,
@@ -596,6 +599,139 @@ export class MockRepository implements Repository {
 
   async getStudent(studentId: Uuid): Promise<Student | null> {
     return this.settle(this.data.students.find((s) => s.id === studentId) ?? null);
+  }
+
+  async getStudentDetail(studentId: Uuid): Promise<StudentDetail | null> {
+    const student = this.data.students.find((s) => s.id === studentId);
+    if (student === undefined) return this.settle(null);
+
+    const enrollments = this.data.enrollments
+      .filter((e) => e.studentId === studentId)
+      .sort((a, b) => b.startedOn.localeCompare(a.startedOn));
+
+    const open = enrollments.find((e) => e.endedOn === null);
+    const currentClass =
+      open === undefined ? null : (this.data.classes.find((c) => c.id === open.classId) ?? null);
+
+    const quarters = this.data.quarters.filter(
+      (q) => q.schoolYearId === (open?.schoolYearId ?? this.data.schoolYears[0]?.id),
+    );
+
+    const quarterTotals = await Promise.all(
+      quarters.map(async (quarter) => ({
+        quarter,
+        totals: await this.getStudentTotals(studentId, quarter.id),
+      })),
+    );
+
+    return this.settle({
+      student,
+      category:
+        currentClass === null
+          ? null
+          : (this.data.categories.find((c) => c.id === currentClass.categoryId) ?? null),
+      currentClass,
+      enrollments: enrollments.map((enrollment) => ({
+        enrollment,
+        className:
+          this.data.classes.find((c) => c.id === enrollment.classId)?.name ?? 'Unknown class',
+      })),
+      quarterTotals,
+      originVisitor:
+        student.convertedFromVisitorId === null
+          ? null
+          : (this.data.visitors.find((v) => v.id === student.convertedFromVisitorId) ?? null),
+    });
+  }
+
+  async listExistingForDuplicateCheck(): Promise<
+    Array<{
+      fullName: string;
+      categoryCode: CategoryCode;
+      dobDay: number | null;
+      dobMonth: number | null;
+    }>
+  > {
+    const rows = this.data.students.flatMap((student) => {
+      const enrollment = this.data.enrollments.find(
+        (e) => e.studentId === student.id && e.endedOn === null,
+      );
+      if (enrollment === undefined) return [];
+
+      const cls = this.data.classes.find((c) => c.id === enrollment.classId);
+      const category = this.data.categories.find((c) => c.id === cls?.categoryId);
+      if (category === undefined) return [];
+
+      return [
+        {
+          fullName: student.fullName,
+          categoryCode: category.code,
+          dobDay: student.dobDay,
+          dobMonth: student.dobMonth,
+        },
+      ];
+    });
+
+    return this.settle(rows);
+  }
+
+  async importStudents(rows: readonly ImportCandidate[]): Promise<ImportOutcome> {
+    this.assertWritesAllowed();
+
+    const year = this.data.schoolYears.find((y) => y.status === 'active');
+    if (year === undefined) throw new Error('No active school year');
+
+    // Resolve every class before writing anything, so the import is all or nothing.
+    const resolved = new Map<string, string>();
+    const unresolved = new Set<string>();
+
+    for (const row of rows) {
+      const key = `${row.categoryCode}|${row.className.toLowerCase()}`;
+      if (resolved.has(key) || unresolved.has(row.className)) continue;
+
+      const category = this.data.categories.find((c) => c.code === row.categoryCode);
+      const cls = this.data.classes.find(
+        (c) =>
+          c.categoryId === category?.id &&
+          c.schoolYearId === year.id &&
+          c.name.toLowerCase() === row.className.toLowerCase(),
+      );
+
+      if (cls === undefined) unresolved.add(row.className);
+      else resolved.set(key, cls.id);
+    }
+
+    if (unresolved.size > 0) {
+      return this.settle({ created: [], unresolvedClasses: [...unresolved] });
+    }
+
+    const created: Student[] = [];
+    for (const row of rows) {
+      const classId = resolved.get(`${row.categoryCode}|${row.className.toLowerCase()}`);
+      if (classId === undefined) continue;
+
+      created.push(
+        await this.createStudentInternal(
+          {
+            fullName: row.fullName,
+            gender: row.gender,
+            categoryCode: row.categoryCode,
+            dobDay: row.dobDay,
+            dobMonth: row.dobMonth,
+            dobYear: row.dobYear,
+            phone: row.phone,
+            email: row.email,
+            address: row.address,
+            occupation: row.occupation,
+            guardianName: row.guardianName,
+            guardianPhone: row.guardianPhone,
+          },
+          classId,
+        ),
+      );
+    }
+
+    return this.settle({ created, unresolvedClasses: [] });
   }
 
   async createStudent(input: CreateStudentInput, classId: Uuid): Promise<Student> {

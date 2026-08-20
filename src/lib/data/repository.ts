@@ -92,6 +92,37 @@ export interface QuarterClassSummary {
   currentSessionRecorded: number;
 }
 
+export interface ImportCandidate {
+  fullName: string;
+  gender: Gender;
+  categoryCode: CategoryCode;
+  className: string;
+  dobDay: number | null;
+  dobMonth: number | null;
+  dobYear: number | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  occupation: string | null;
+  guardianName: string | null;
+  guardianPhone: string | null;
+}
+
+export interface ImportOutcome {
+  created: Student[];
+  /** Rows whose class could not be resolved; nothing is written when this is non-empty. */
+  unresolvedClasses: string[];
+}
+
+export interface StudentDetail {
+  student: Student;
+  category: Category | null;
+  currentClass: Class | null;
+  enrollments: Array<{ enrollment: Enrollment; className: string }>;
+  quarterTotals: Array<{ quarter: Quarter; totals: StudentScoreTotals }>;
+  originVisitor: Visitor | null;
+}
+
 export interface RosterChange {
   id: Uuid;
   student: Student;
@@ -203,6 +234,17 @@ export interface Repository {
 
   listStudents(query: StudentQuery): Promise<Paginated<Student>>;
   getStudent(studentId: Uuid): Promise<Student | null>;
+  getStudentDetail(studentId: Uuid): Promise<StudentDetail | null>;
+  /** All-or-nothing: resolves every class first and writes nothing if any is unknown. */
+  importStudents(rows: readonly ImportCandidate[]): Promise<ImportOutcome>;
+  listExistingForDuplicateCheck(): Promise<
+    Array<{
+      fullName: string;
+      categoryCode: CategoryCode;
+      dobDay: number | null;
+      dobMonth: number | null;
+    }>
+  >;
   createStudent(input: CreateStudentInput, classId: Uuid): Promise<Student>;
   listEnrollments(studentId: Uuid): Promise<Enrollment[]>;
   enrollStudent(studentId: Uuid, classId: Uuid): Promise<Enrollment>;

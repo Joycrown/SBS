@@ -6,7 +6,7 @@ export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElemen
 
 export interface CardHeaderProps extends React.HTMLAttributes<HTMLDivElement> {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   action?: React.ReactNode;
 }
 

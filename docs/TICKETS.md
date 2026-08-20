@@ -273,7 +273,7 @@ Landing screen for a teacher or secretary.
 
 ## SBS-30 · Student roster (admin)
 
-**Status:** todo · **Depends on:** SBS-11, SBS-13
+**Status:** done · **Depends on:** SBS-11, SBS-13
 
 **Scope:** All students, filterable by category, class and enrolment status; search by name or
 student code; sortable; paginated; links to student profile; export current view to CSV.
@@ -289,7 +289,7 @@ student code; sortable; paginated; links to student profile; export current view
 
 ## SBS-31 · Student profile
 
-**Status:** todo · **Depends on:** SBS-30
+**Status:** done · **Depends on:** SBS-30
 
 **Scope:** Identity and contact details, category-conditional fields (guardian for
 Children/Teenagers, occupation for Adults/Youths, day+month date of birth for Adults/Youths),
@@ -307,7 +307,7 @@ if converted, edit form for Super Admin.
 
 ## SBS-32 · Student CSV import
 
-**Status:** todo · **Depends on:** SBS-11, SBS-12
+**Status:** done · **Depends on:** SBS-11, SBS-12
 
 Super Admin only, bulk across categories, all-or-nothing, insert-only.
 
@@ -340,7 +340,7 @@ Super Admin only, bulk across categories, all-or-nothing, insert-only.
 
 ## SBS-33 · Category and class management
 
-**Status:** todo · **Depends on:** SBS-11, SBS-13
+**Status:** done · **Depends on:** SBS-11, SBS-13
 
 **Scope:** Four fixed categories with class counts; create, rename and archive classes within a
 category for the active year; assign 2 teachers and 1 secretary per class from the workforce pool;
