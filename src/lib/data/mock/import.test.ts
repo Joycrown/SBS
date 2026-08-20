@@ -144,6 +144,52 @@ describe('listExistingForDuplicateCheck', () => {
   });
 });
 
+describe('listStudentSessions', () => {
+  it('lists past Sundays first, most recent at the top', async () => {
+    const client = repo();
+    const roster = await client.listStudents({ classId: 'class-adults-a', limit: 1 });
+    const student = roster.rows[0];
+    if (student === undefined) throw new Error('fixture produced no roster');
+
+    const rows = await client.listStudentSessions(student.id, '2026-09-13');
+    const past = rows.filter((row) => row.session.sessionDate <= '2026-09-13');
+
+    expect(rows[0]?.session.sessionDate).toBe('2026-09-13');
+    expect(past.map((row) => row.session.sessionDate)).toEqual(
+      [...past.map((row) => row.session.sessionDate)].sort().reverse(),
+    );
+  });
+
+  it('puts future Sundays after every past one', async () => {
+    const client = repo();
+    const roster = await client.listStudents({ classId: 'class-adults-a', limit: 1 });
+    const student = roster.rows[0];
+    if (student === undefined) throw new Error('fixture produced no roster');
+
+    const rows = await client.listStudentSessions(student.id, '2026-09-13');
+    const firstFuture = rows.findIndex((row) => row.session.sessionDate > '2026-09-13');
+    const lastPast = rows.map((row) => row.session.sessionDate <= '2026-09-13').lastIndexOf(true);
+
+    expect(firstFuture).toBeGreaterThan(lastPast);
+  });
+
+  it('attaches the register entry where one exists', async () => {
+    const client = repo();
+    const roster = await client.listStudents({ classId: 'class-adults-a', limit: 1 });
+    const student = roster.rows[0];
+    if (student === undefined) throw new Error('fixture produced no roster');
+
+    const rows = await client.listStudentSessions(student.id, '2026-09-13');
+    const marked = rows.filter((row) => row.entry !== null);
+
+    expect(marked.length).toBeGreaterThan(0);
+    for (const row of marked) {
+      expect(row.entry?.studentId).toBe(student.id);
+      expect(row.entry?.classSessionId).toBe(row.session.id);
+    }
+  });
+});
+
 describe('getStudentDetail', () => {
   it('returns the student with their class, category and quarter totals', async () => {
     const client = repo();

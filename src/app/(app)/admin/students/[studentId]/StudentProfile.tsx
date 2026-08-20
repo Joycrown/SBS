@@ -18,9 +18,12 @@ import {
   TableRow,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { StudentDetail } from '@/lib/data/repository';
+import type { StudentDetail, StudentSessionEntry } from '@/lib/data/repository';
 import type { CategoryCode, Uuid } from '@/lib/data/types';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
+import { Button, MarkStudentModal, useToast, type MarkTarget } from '@/components/ui';
+import { sessionAccess } from '@/lib/domain/sessionAccess';
+import { TODAY } from '@/lib/domain/clock';
 
 const MONTHS = [
   'January',
@@ -45,14 +48,21 @@ function isMinorCategory(code: CategoryCode | undefined): boolean {
 export function StudentProfile({ studentId }: { studentId: Uuid }) {
   const repository = useMemo(() => getRepository(), []);
   const [detail, setDetail] = useState<StudentDetail | null>(null);
+  const [sessions, setSessions] = useState<StudentSessionEntry[]>([]);
+  const [target, setTarget] = useState<MarkTarget | null>(null);
+  const { notify } = useToast();
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const result = await repository.getStudentDetail(studentId);
+      const [result, history] = await Promise.all([
+        repository.getStudentDetail(studentId),
+        repository.listStudentSessions(studentId, TODAY),
+      ]);
       if (result === null) throw new Error('Student not found');
       setDetail(result);
+      setSessions(history);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Could not load the student');
     }
@@ -202,6 +212,100 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
           </TableBody>
         </Table>
       </Card>
+
+      <Card className="overflow-hidden">
+        <CardHeader
+          title="Register history"
+          subtitle="Super Admin may correct any Sunday, including closed ones"
+        />
+        <ul className="divide-y divide-slate-100">
+          {sessions.slice(0, 12).map((row) => {
+            const access = sessionAccess(row.session.sessionDate, TODAY);
+            const marked = row.entry !== null;
+
+            return (
+              <li
+                key={row.session.id}
+                className="flex items-center justify-between gap-3 px-4 py-2.5"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm text-slate-900">{row.session.sessionDate}</p>
+                  <p className="text-xs text-slate-400">
+                    {row.className} · week {row.session.weekOrdinal}
+                    {access === 'closed' ? ' · closed to workforce' : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Badge
+                    tone={
+                      row.entry === null
+                        ? 'neutral'
+                        : row.entry.attendance === 'absent'
+                          ? 'danger'
+                          : row.entry.attendance === 'late'
+                            ? 'warning'
+                            : 'success'
+                    }
+                  >
+                    {row.entry?.attendance ?? 'Not marked'}
+                  </Badge>
+                  {access === 'future' ? null : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      aria-label={`Edit ${row.session.sessionDate}`}
+                      onClick={() =>
+                        setTarget({
+                          id: row.session.id,
+                          fullName: detail.student.fullName,
+                          subtitle: `${row.session.sessionDate} · ${row.className}`,
+                          isVisitor: false,
+                          isConvertible: false,
+                          row: {
+                            studentId: detail.student.id,
+                            attendance: row.entry?.attendance ?? null,
+                            participation: row.entry?.participationScore ?? null,
+                            classwork: row.entry?.classworkScore ?? null,
+                            save: 'clean',
+                          },
+                        })
+                      }
+                    >
+                      {marked ? 'Edit' : 'Mark'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+
+      <MarkStudentModal
+        target={target}
+        onClose={() => setTarget(null)}
+        onSubmit={(sessionId, row) => {
+          if (row.attendance === null) return;
+
+          void repository
+            .saveRegisterEntry({
+              classSessionId: sessionId,
+              studentId: detail.student.id,
+              attendance: row.attendance,
+              participationScore: row.participation ?? 0,
+              classworkScore: row.classwork ?? 0,
+            })
+            .then(() => {
+              notify('success', 'Register entry updated');
+              setTarget(null);
+              return load();
+            })
+            .catch(() => notify('error', 'Could not save that change'));
+        }}
+        onConvert={async () => {
+          /* Conversion does not apply from a student profile. */
+        }}
+      />
 
       <Card>
         <CardHeader title="Enrolment history" subtitle="Across every school year" />

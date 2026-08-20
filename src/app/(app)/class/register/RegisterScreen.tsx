@@ -1,17 +1,28 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCheck, ClipboardList, Lock, UserPlus } from 'lucide-react';
-import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/components/ui';
+import { CalendarX, CheckCheck, ClipboardList, Lock, UserPlus } from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  MarkStudentModal,
+  Modal,
+  Skeleton,
+  useToast,
+  type MarkTarget,
+} from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { TODAY } from '@/lib/domain/clock';
 import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
 import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
 import { formatNaira, markAllPresent, totals, type RegisterRowState } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
+import { ACCESS_MESSAGE, closesOn, daysRemaining, sessionAccess } from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
 import { OfferingCard } from './OfferingCard';
 import { VisitorModal } from './VisitorModal';
-import { MarkStudentModal, type MarkTarget } from './MarkStudentModal';
 import { RegisterListRow } from './RegisterListRow';
 import { WeekSelector } from './WeekSelector';
 
@@ -46,6 +57,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   const [isBusy, setBusy] = useState(true);
   const [isVisitorModalOpen, setVisitorModalOpen] = useState(false);
   const [target, setTarget] = useState<MarkTarget | null>(null);
+  const [blocked, setBlocked] = useState<ClassSession | null>(null);
 
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -65,7 +77,10 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         const sessions = await repository.listQuarterSessions(classId, quarter.id);
         const session =
           sessions.find((candidate) => candidate.id === sessionId) ??
-          [...sessions].reverse().find((candidate) => candidate.offeringAmount !== null) ??
+          sessions.find(
+            (candidate) => sessionAccess(candidate.sessionDate, TODAY) === 'editable',
+          ) ??
+          [...sessions].reverse().find((candidate) => candidate.sessionDate <= TODAY) ??
           sessions[0];
         if (session === undefined) throw new Error('No sessions for this quarter');
 
@@ -227,7 +242,11 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   // Visitor marks are kept out of the class summary: they are not enrolled, so they must not
   // move class averages or prize rankings.
   const summary = useMemo(() => (state === null ? null : totals(state.rows)), [state]);
-  const isReadOnly = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
+  const access = state === null ? 'editable' : sessionAccess(state.session.sessionDate, TODAY);
+  const isLocked = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
+  // Workforce lose write access once the seven-day window closes; Super Admin edits from the
+  // student profile instead.
+  const isReadOnly = isLocked || access !== 'editable';
 
   if (isBusy && state === null) {
     return (
@@ -262,8 +281,36 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         sessions={state.sessions}
         quarter={state.quarter}
         activeId={state.session.id}
+        today={TODAY}
+        canOpenAnySession={false}
         onSelect={(id) => void loadSession(id)}
+        onBlocked={setBlocked}
       />
+
+      <Modal
+        isOpen={blocked !== null}
+        onClose={() => setBlocked(null)}
+        title="This Sunday has not happened yet"
+        footer={
+          <Button size="sm" onClick={() => setBlocked(null)}>
+            Got it
+          </Button>
+        }
+      >
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-warning-subtle text-amber-600">
+            <CalendarX aria-hidden className="h-5 w-5" />
+          </span>
+          <div>
+            <p className="text-sm text-slate-700">{ACCESS_MESSAGE.future}</p>
+            {blocked === null ? null : (
+              <p className="mt-2 text-xs text-slate-500">
+                You tried to open {blocked.sessionDate}, week {blocked.weekOrdinal}.
+              </p>
+            )}
+          </div>
+        </div>
+      </Modal>
 
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -284,9 +331,9 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         </div>
 
         {isReadOnly ? (
-          <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
-            <Lock aria-hidden className="h-3.5 w-3.5" />
-            This session is locked. Ask the Super Admin to make changes.
+          <p className="mt-3 flex items-start gap-1.5 text-xs text-slate-500">
+            <Lock aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {access === 'future' ? ACCESS_MESSAGE.future : ACCESS_MESSAGE.closed}
           </p>
         ) : (
           <Button
@@ -311,6 +358,14 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
             <CheckCheck aria-hidden className="h-4 w-4" />
             Mark remaining present
           </Button>
+        )}
+
+        {isReadOnly ? null : (
+          <p className="mt-2.5 text-xs text-slate-400">
+            Editable for {daysRemaining(state.session.sessionDate, TODAY)} more{' '}
+            {daysRemaining(state.session.sessionDate, TODAY) === 1 ? 'day' : 'days'}, until{' '}
+            {closesOn(state.session.sessionDate)}.
+          </p>
         )}
       </Card>
 

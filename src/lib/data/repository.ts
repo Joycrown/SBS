@@ -123,6 +123,13 @@ export interface StudentDetail {
   originVisitor: Visitor | null;
 }
 
+/** One Sunday of a student's register history, editable by Super Admin from the profile. */
+export interface StudentSessionEntry {
+  session: ClassSession;
+  className: string;
+  entry: RegisterEntry | null;
+}
+
 export interface RosterChange {
   id: Uuid;
   student: Student;
@@ -235,6 +242,7 @@ export interface Repository {
   listStudents(query: StudentQuery): Promise<Paginated<Student>>;
   getStudent(studentId: Uuid): Promise<Student | null>;
   getStudentDetail(studentId: Uuid): Promise<StudentDetail | null>;
+  listStudentSessions(studentId: Uuid, today: DateOnly): Promise<StudentSessionEntry[]>;
   /** All-or-nothing: resolves every class first and writes nothing if any is unknown. */
   importStudents(rows: readonly ImportCandidate[]): Promise<ImportOutcome>;
   listExistingForDuplicateCheck(): Promise<

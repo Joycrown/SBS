@@ -2,20 +2,33 @@
 
 import { useEffect, useRef } from 'react';
 import { Card } from '@/components/ui';
-import type { ClassSession, Quarter, Uuid } from '@/lib/data/types';
+import type { ClassSession, DateOnly, Quarter, Uuid } from '@/lib/data/types';
 import { parseDateOnly } from '@/lib/domain/calendar';
+import { sessionAccess } from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
 
 export interface WeekSelectorProps {
   sessions: readonly ClassSession[];
   quarter: Quarter;
   activeId: Uuid;
+  today: DateOnly;
   onSelect: (id: Uuid) => void;
+  /** Called instead of onSelect when a workforce member taps a Sunday that has not happened. */
+  onBlocked: (session: ClassSession) => void;
+  canOpenAnySession: boolean;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function WeekSelector({ sessions, quarter, activeId, onSelect }: WeekSelectorProps) {
+export function WeekSelector({
+  sessions,
+  quarter,
+  activeId,
+  today,
+  onSelect,
+  onBlocked,
+  canOpenAnySession,
+}: WeekSelectorProps) {
   const activeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -27,7 +40,7 @@ export function WeekSelector({ sessions, quarter, activeId, onSelect }: WeekSele
       <div className="flex items-baseline justify-between px-1 pb-2">
         <p className="label-micro">{quarter.label}</p>
         <p className="text-xs text-slate-400">
-          {sessions.length} weeks · revision in week {sessions.length}
+          {sessions.length} weeks · greyed Sundays are read-only
         </p>
       </div>
 
@@ -39,6 +52,9 @@ export function WeekSelector({ sessions, quarter, activeId, onSelect }: WeekSele
         {sessions.map((session) => {
           const isActive = session.id === activeId;
           const date = parseDateOnly(session.sessionDate);
+          const access = sessionAccess(session.sessionDate, today);
+          const isPast = access === 'closed';
+          const isFuture = access === 'future' && !canOpenAnySession;
 
           return (
             <button
@@ -47,14 +63,20 @@ export function WeekSelector({ sessions, quarter, activeId, onSelect }: WeekSele
               type="button"
               role="radio"
               aria-checked={isActive}
-              aria-label={`Week ${session.weekOrdinal}, ${session.sessionDate}`}
-              onClick={() => onSelect(session.id)}
+              aria-label={`Week ${session.weekOrdinal}, ${session.sessionDate}${
+                isPast ? ', closed' : isFuture ? ', not yet' : ''
+              }`}
+              onClick={() => (isFuture ? onBlocked(session) : onSelect(session.id))}
               className={cn(
                 'flex min-h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border transition-colors',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
                 isActive
                   ? 'border-primary bg-primary text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary',
+                  : isFuture
+                    ? 'border-dashed border-slate-200 bg-white text-slate-300'
+                    : isPast
+                      ? 'border-slate-100 bg-slate-50 text-slate-400 hover:border-slate-300'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-primary/40 hover:text-primary',
               )}
             >
               <span

@@ -36,6 +36,7 @@ import type {
   QuarterClassSummary,
   RosterChange,
   StudentDetail,
+  StudentSessionEntry,
   SaveVisitorAttendanceInput,
   VisitorRecord,
   VisitorRosterRow,
@@ -643,6 +644,32 @@ export class MockRepository implements Repository {
           ? null
           : (this.data.visitors.find((v) => v.id === student.convertedFromVisitorId) ?? null),
     });
+  }
+
+  async listStudentSessions(studentId: Uuid, today: DateOnly): Promise<StudentSessionEntry[]> {
+    const classIds = new Set(
+      this.data.enrollments.filter((e) => e.studentId === studentId).map((e) => e.classId),
+    );
+
+    const rows = this.data.classSessions
+      .filter((session) => classIds.has(session.classId))
+      .map<StudentSessionEntry>((session) => ({
+        session,
+        className: this.data.classes.find((c) => c.id === session.classId)?.name ?? 'Unknown class',
+        entry:
+          this.data.registerEntries.find(
+            (r) => r.classSessionId === session.id && r.studentId === studentId,
+          ) ?? null,
+      }))
+      // Sundays that have happened first, most recent at the top; future ones last.
+      .sort((a, b) => {
+        const aFuture = a.session.sessionDate > today ? 1 : 0;
+        const bFuture = b.session.sessionDate > today ? 1 : 0;
+        if (aFuture !== bFuture) return aFuture - bFuture;
+        return b.session.sessionDate.localeCompare(a.session.sessionDate);
+      });
+
+    return this.settle(rows);
   }
 
   async listExistingForDuplicateCheck(): Promise<

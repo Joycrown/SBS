@@ -7,6 +7,7 @@ export { ChipGroup, type ChipOption, type ChipTone } from './ChipGroup';
 export { EmptyState, Skeleton, Spinner } from './Feedback';
 export { Field } from './Field';
 export { Input, Select, Textarea } from './Input';
+export { MarkStudentModal, type MarkTarget } from './MarkStudentModal';
 export { Modal } from './Modal';
 export { Pagination } from './Pagination';
 export { PasswordInput } from './PasswordInput';

@@ -12,11 +12,10 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { TODAY } from '@/lib/domain/clock';
 import type { ClassWithContext, QuarterClassSummary, VisitorRecord } from '@/lib/data/repository';
 import type { Quarter, Uuid } from '@/lib/data/types';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
-
-const TODAY = '2026-09-13';
 
 interface LoadedState {
   context: ClassWithContext;

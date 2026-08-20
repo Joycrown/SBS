@@ -2,8 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { UserRoundPlus } from 'lucide-react';
-import { Avatar, Button, ChipGroup, Modal, type ChipOption } from '@/components/ui';
-import { Stepper } from '@/components/ui/Stepper';
+import { Avatar } from './Avatar';
+import { Button } from './Button';
+import { ChipGroup, type ChipOption } from './ChipGroup';
+import { Modal } from './Modal';
+import { Stepper } from './Stepper';
 import type { AttendanceStatus } from '@/lib/data/types';
 import {
   applyAttendance,
