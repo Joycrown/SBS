@@ -6,21 +6,13 @@ import { Badge, Button, Card, EmptyState, Skeleton, useToast } from '@/component
 import { getRepository } from '@/lib/data/provider';
 import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
 import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
-import {
-  applyAttendance,
-  applyClasswork,
-  applyParticipation,
-  formatNaira,
-  markAllPresent,
-  totals,
-  type RegisterRowState,
-} from '@/lib/domain/register';
+import { formatNaira, markAllPresent, totals, type RegisterRowState } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { cn } from '@/lib/utils/cn';
 import { OfferingCard } from './OfferingCard';
 import { VisitorModal } from './VisitorModal';
-import { VisitorRow } from './VisitorRow';
-import { RegisterRow } from './RegisterRow';
+import { MarkStudentModal, type MarkTarget } from './MarkStudentModal';
+import { RegisterListRow } from './RegisterListRow';
 import { WeekSelector } from './WeekSelector';
 
 const AUTOSAVE_DELAY_MS = 700;
@@ -53,7 +45,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(true);
   const [isVisitorModalOpen, setVisitorModalOpen] = useState(false);
-  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [target, setTarget] = useState<MarkTarget | null>(null);
 
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -357,19 +349,21 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
               if (student === undefined) return null;
 
               return (
-                <RegisterRow
+                <RegisterListRow
                   key={row.studentId}
-                  student={student}
+                  fullName={student.fullName}
+                  subtitle={student.studentCode}
                   row={row}
                   isReadOnly={isReadOnly}
-                  onAttendance={(value) =>
-                    updateRow(row.studentId, (current) => applyAttendance(current, value))
-                  }
-                  onParticipation={(value) =>
-                    updateRow(row.studentId, (current) => applyParticipation(current, value))
-                  }
-                  onClasswork={(value) =>
-                    updateRow(row.studentId, (current) => applyClasswork(current, value))
+                  onOpen={() =>
+                    setTarget({
+                      id: row.studentId,
+                      fullName: student.fullName,
+                      subtitle: student.studentCode,
+                      isVisitor: false,
+                      isConvertible: false,
+                      row,
+                    })
                   }
                   onRetry={() => updateRow(row.studentId, (current) => ({ ...current }))}
                 />
@@ -382,36 +376,30 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
               );
               if (row === undefined) return null;
 
+              const subtitle = `Visitor · ${entry.attendedCount} ${
+                entry.attendedCount === 1 ? 'Sunday' : 'Sundays'
+              } attended`;
+
               return (
-                <VisitorRow
+                <RegisterListRow
                   key={entry.visitor.id}
                   fullName={entry.visitor.fullName}
-                  attendedCount={entry.attendedCount}
-                  isConvertible={entry.isConvertible}
-                  isConverting={convertingId === entry.visitor.id}
+                  subtitle={subtitle}
                   row={row}
+                  isVisitor
+                  isConvertible={entry.isConvertible}
                   isReadOnly={isReadOnly}
-                  onAttendance={(value) =>
-                    updateVisitorRow(entry.visitor.id, (current) => applyAttendance(current, value))
+                  onOpen={() =>
+                    setTarget({
+                      id: entry.visitor.id,
+                      fullName: entry.visitor.fullName,
+                      subtitle,
+                      isVisitor: true,
+                      isConvertible: entry.isConvertible,
+                      row,
+                    })
                   }
-                  onParticipation={(value) =>
-                    updateVisitorRow(entry.visitor.id, (current) =>
-                      applyParticipation(current, value),
-                    )
-                  }
-                  onClasswork={(value) =>
-                    updateVisitorRow(entry.visitor.id, (current) => applyClasswork(current, value))
-                  }
-                  onConvert={() => {
-                    setConvertingId(entry.visitor.id);
-                    void repository
-                      .convertVisitorToStudent(entry.visitor.id, classId)
-                      .then(() => {
-                        notify('success', `${entry.visitor.fullName} is now enrolled`);
-                        return loadSession(state.session.id);
-                      })
-                      .finally(() => setConvertingId(null));
-                  }}
+                  onRetry={() => updateVisitorRow(entry.visitor.id, (current) => ({ ...current }))}
                 />
               );
             })}
@@ -427,6 +415,24 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           </div>
         )}
       </Card>
+
+      <MarkStudentModal
+        target={target}
+        onClose={() => setTarget(null)}
+        onSubmit={(id, row) => {
+          const isVisitor = state.visitors.some((entry) => entry.visitor.id === id);
+          if (isVisitor) updateVisitorRow(id, () => row);
+          else updateRow(id, () => row);
+          setTarget(null);
+        }}
+        onConvert={async (id) => {
+          const visitor = state.visitors.find((entry) => entry.visitor.id === id);
+          await repository.convertVisitorToStudent(id, classId);
+          notify('success', `${visitor?.visitor.fullName ?? 'Visitor'} is now enrolled`);
+          setTarget(null);
+          await loadSession(state.session.id);
+        }}
+      />
 
       <p className="px-1 pb-2 text-xs text-slate-400">
         Offering recorded: {formatNaira(state.session.offeringAmount)} · {summary.recordedCount} of{' '}

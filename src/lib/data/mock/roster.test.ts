@@ -88,6 +88,34 @@ describe('listClassVisitors', () => {
   });
 });
 
+describe('listSessionVisitors ordering', () => {
+  it('puts the most recently seen visitor first', async () => {
+    const client = repo();
+    const quarter = (await client.listQuarters('year-2026'))[0];
+    const sessions = await client.listQuarterSessions(CLASS_ID, quarter?.id ?? '');
+    const rows = await client.listSessionVisitors(sessions[5]?.id ?? '');
+
+    const dates = rows.map((row) => row.visitor.firstSeenOn);
+    expect([...dates].sort().reverse()).toEqual(dates);
+  });
+
+  it('places a newly added visitor at the top', async () => {
+    const client = repo();
+    const quarter = (await client.listQuarters('year-2026'))[0];
+    const sessions = await client.listQuarterSessions(CLASS_ID, quarter?.id ?? '');
+    const target = sessions[5]?.id ?? '';
+
+    await client.addVisitor({
+      classId: CLASS_ID,
+      classSessionId: target,
+      fullName: 'Brand New Guest',
+    });
+
+    const rows = await client.listSessionVisitors(target);
+    expect(rows[0]?.visitor.fullName).toBe('Brand New Guest');
+  });
+});
+
 describe('removeFromClass', () => {
   it('ends the enrollment with the given reason', async () => {
     const client = repo();

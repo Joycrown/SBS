@@ -314,7 +314,8 @@ export class MockRepository implements Repository {
         attendedCount: this.attendedCount(visitor.id),
         isConvertible: this.attendedCount(visitor.id) >= CONVERSION_THRESHOLD,
       }))
-      .sort((a, b) => a.visitor.fullName.localeCompare(b.visitor.fullName));
+      // Most recent arrivals first, so a new guest is at the top of the register.
+      .sort((a, b) => b.visitor.firstSeenOn.localeCompare(a.visitor.firstSeenOn));
 
     return this.settle(rows);
   }
