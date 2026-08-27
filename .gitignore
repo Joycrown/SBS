@@ -35,9 +35,9 @@ yarn-error.log*
 # password, the Resend key and the cron secret. It must never be tracked.
 .env*
 !.env.example
-
-# vercel
-.vercel
+.env.local
+# netlify
+.netlify
 
 # typescript
 *.tsbuildinfo

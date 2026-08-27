@@ -1,0 +1,18 @@
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  # Matches the engines field in package.json. Netlify's default is older than the SDKs expect.
+  NODE_VERSION = "20.9.0"
+
+# The Next.js runtime. Handles SSR, route handlers and middleware; without it only static files
+# would be served and every API route would 404.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# Scheduled jobs live in netlify/functions. Each declares its own cron in the `config` export
+# beside the code it runs, rather than here — one source of truth, so a schedule cannot drift from
+# the job it belongs to.
+[functions]
+  directory = "netlify/functions"

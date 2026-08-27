@@ -1,8 +1,9 @@
 import { serverEnv } from '@/lib/config/env';
 
 /**
- * A cron route has no session to authenticate: the caller is a scheduler, not a person. Vercel Cron
- * sends `Authorization: Bearer $CRON_SECRET`, so that shared secret is the whole gate.
+ * A cron route has no session to authenticate: the caller is a scheduler, not a person. The
+ * scheduled functions in `netlify/functions` send `Authorization: Bearer $CRON_SECRET`, so that
+ * shared secret is the whole gate.
  *
  * Refuses when the secret is unset rather than defaulting open. An unconfigured deployment leaving
  * a route that emails the whole workforce publicly callable is the worse failure by far.

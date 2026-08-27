@@ -4,9 +4,9 @@ Three external services, two environments. Every variable is validated at boot b
 `src/lib/config/env.ts`, so a missing value fails immediately with the name of the offender rather
 than surfacing mid-Sunday.
 
-| Environment | Vercel | Supabase project | LiveKit project | Resend |
+| Environment | Netlify | Supabase project | LiveKit project | Resend |
 | --- | --- | --- | --- | --- |
-| Staging | Preview deployments | `sbs-staging` | `sbs-staging` | Same key, allowlisted recipients |
+| Staging | Deploy previews | `sbs-staging` | `sbs-staging` | Same key, allowlisted recipients |
 | Production | Production branch | `sbs-production` | `sbs-production` | Verified sending domain |
 
 Staging and production never share a database or a LiveKit project. Staging must be safe to wipe,
@@ -248,37 +248,51 @@ must not reach them. Add your own test addresses to that allowlist rather than w
 
 ---
 
-## 4. Scheduled job
+## 4. Scheduled jobs
 
-The weekly prep links are sent by a cron job. In `vercel.json`:
+Two weekly jobs, in `netlify/functions`:
 
-```json
-{
-  "crons": [{ "path": "/api/cron/prep-links", "schedule": "0 8 * * 3" }]
-}
-```
+| Job | Schedule | What it does |
+| --- | --- | --- |
+| `prep-links` | `0 8 * * 3` | Wednesday 08:00 UTC (09:00 Lagos) — the Thursday join links |
+| `absence-letters` | `0 19 * * 2` | Tuesday 19:00 UTC (20:00 Lagos) — the Pastor's letters |
 
-Wednesday 08:00 UTC, which is 09:00 Africa/Lagos — after the Wednesday 23:59 request cutoff of the
-*previous* week and well before Thursday. Set `CRON_SECRET`; the endpoint rejects any request
-without it, so knowing the URL is not enough to trigger it.
+Wednesday is after the previous week's 23:59 request cutoff and well before Thursday. Tuesday is two
+days after Sunday, so classes have had time to take their registers.
+
+Netlify schedules *functions* rather than URLs, so each file is a thin caller that fetches
+`/api/cron/<job>` with the shared secret. The work stays in the route handler, where it can reach
+the repository and the email templates. Each schedule is declared in the function's own `config`
+export beside the code it runs, not in `netlify.toml`, so the two cannot drift apart.
+
+`CRON_SECRET` must be set or both jobs refuse to run — deliberately, since an unconfigured
+deployment must not leave a route that emails the whole workforce publicly callable.
 
 ---
 
-## 5. Vercel
+## 5. Netlify
 
-Set variables per environment, not globally. `NEXT_PUBLIC_ENVIRONMENT` must differ:
+Set variables per context, not globally. `NEXT_PUBLIC_ENVIRONMENT` must differ:
 
-| Variable | Staging | Production |
+| Variable | Deploy preview | Production |
 | --- | --- | --- |
-| `NEXT_PUBLIC_DATA_SOURCE` | `supabase` | `supabase` |
 | `NEXT_PUBLIC_ENVIRONMENT` | `staging` | `production` |
 | `APP_URL` | Preview URL | Production URL |
 
-`APP_URL` is used to build invitation and prep links. A wrong value sends people to the wrong
-deployment, so it is worth double-checking after any domain change.
+Everything else — the Supabase keys, `LIVEKIT_*`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`
+and `CRON_SECRET` — is the same in both, and all of it belongs in Netlify's environment settings
+rather than in the repository.
 
-Note that Vercel's Hobby plan is for non-commercial use. Read the current terms yourself before
-relying on it for the system of record that determines student prizes.
+`APP_URL` builds the invitation and prep links. A wrong value sends people to the wrong deployment,
+so it is worth checking after any domain change.
+
+Two things that are easy to miss:
+
+- **The LiveKit webhook** points at `<APP_URL>/api/livekit/webhook`. Update it in the LiveKit
+  dashboard after the domain changes, or prep attendance silently stops being recorded.
+- **Outside production**, `sendEmail` only delivers to the allowlist in `src/lib/email/config.ts`.
+  A preview deployment will not email real workers, which is the point, but it does mean an
+  invitation sent from a preview never arrives.
 
 ---
 
