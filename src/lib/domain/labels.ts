@@ -1,4 +1,4 @@
-import type { AttendanceStatus, EnrollmentEndReason } from '@/lib/data/types';
+import type { AttendanceStatus, ClassPosition, EnrollmentEndReason } from '@/lib/data/types';
 
 /**
  * Display text for stored enum values. Screens must never render the raw value: `moved_category`
@@ -15,4 +15,10 @@ export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = {
   present: 'Present',
   late: 'Late',
   absent: 'Absent',
+};
+
+/** DECISIONS.md: position is a label. Both may record the register. */
+export const POSITION_LABEL: Record<ClassPosition, string> = {
+  teacher: 'Teacher',
+  secretary: 'Secretary',
 };

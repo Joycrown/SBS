@@ -186,6 +186,12 @@ export class SupabaseRepository implements Repository {
   assignToClass: Repository['assignToClass'] = (profileId, classId, position) =>
     workforce.assignToClass(this.client, profileId, classId, position);
 
+  unassignFromClass: Repository['unassignFromClass'] = (profileId) =>
+    workforce.unassignFromClass(this.client, profileId);
+
+  listClassWorkforce: Repository['listClassWorkforce'] = (classId) =>
+    workforce.listClassWorkforce(this.client, classId);
+
   listWorkforceRows: Repository['listWorkforceRows'] = (yearId) =>
     workforce.listWorkforceRows(this.client, yearId);
 

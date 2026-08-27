@@ -215,6 +215,7 @@ export async function getWorkerDetail(
 
   return {
     profile: domain,
+    classId: current?.class_id ?? null,
     className: current === undefined ? null : embedded<{ name: string }>(current.classes).name,
     position: current?.position ?? null,
     standing: await prepStanding(client, domain, schoolYearId),
@@ -254,6 +255,15 @@ export async function setAlwaysRemote(
   return toProfile(row);
 }
 
+/**
+ * Puts a worker in a class for the active year, or moves them.
+ *
+ * DECISIONS.md allows one class per person per year, enforced by a unique index on
+ * `(profile_id, school_year_id)`. So this upserts rather than inserts: reassigning is the same act as
+ * assigning, and refusing the second would mean unassigning first for no reason.
+ *
+ * Past years are untouched — the assignment history is a record of where someone taught.
+ */
 export async function assignToClass(
   client: Client,
   profileId: Uuid,
@@ -265,18 +275,63 @@ export async function assignToClass(
   const row = unwrap(
     await client
       .from('class_assignments')
-      .insert({
-        profile_id: profileId,
-        class_id: classId,
-        school_year_id: schoolYearId,
-        position,
-      })
+      .upsert(
+        {
+          profile_id: profileId,
+          class_id: classId,
+          school_year_id: schoolYearId,
+          position,
+        },
+        { onConflict: 'profile_id,school_year_id' },
+      )
       .select('*')
       .single(),
     'Assigning to the class',
   );
 
   return toClassAssignment(row);
+}
+
+/**
+ * Takes a worker out of their class for the active year.
+ *
+ * Deletes the assignment rather than marking it ended: an assignment is a statement of where someone
+ * teaches now, and a worker with none is simply unassigned. Their prep and Sunday attendance is
+ * untouched, and past years keep their own rows.
+ */
+export async function unassignFromClass(client: Client, profileId: Uuid): Promise<void> {
+  const schoolYearId = await requireActiveYearId(client);
+
+  unwrap(
+    await client
+      .from('class_assignments')
+      .delete()
+      .eq('profile_id', profileId)
+      .eq('school_year_id', schoolYearId)
+      .select('id'),
+    'Removing the assignment',
+  );
+}
+
+/** Who is assigned to a class this year, for the class's own workforce panel. */
+export async function listClassWorkforce(
+  client: Client,
+  classId: Uuid,
+): Promise<Array<{ assignment: ClassAssignment; profile: Profile }>> {
+  const rows = unwrap(
+    await client
+      .from('class_assignments')
+      .select('*, profiles!inner(*)')
+      .eq('class_id', classId),
+    'Loading the class workforce',
+  );
+
+  return rows
+    .map((row) => ({
+      assignment: toClassAssignment(embedded<Row<'class_assignments'>>(row)),
+      profile: toProfile(embedded<Row<'profiles'>>(row.profiles)),
+    }))
+    .sort((a, b) => byName(a.profile, b.profile));
 }
 
 /**

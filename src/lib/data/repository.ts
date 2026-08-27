@@ -174,6 +174,8 @@ export interface WorkforceRow {
 
 export interface WorkerDetail {
   profile: Profile;
+  /** Their class this year, or null when unassigned. */
+  classId: Uuid | null;
   className: string | null;
   position: ClassPosition | null;
   standing: WorkerPrepStanding;
@@ -520,7 +522,14 @@ export interface Repository {
     schoolYearId: Uuid,
   ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>>;
   getProfile(profileId: Uuid): Promise<Profile | null>;
+  /** Assigns or reassigns a worker for the active year. One class per person per year. */
   assignToClass(profileId: Uuid, classId: Uuid, position: ClassPosition): Promise<ClassAssignment>;
+  /** Leaves them unassigned for the active year. Past years and attendance are untouched. */
+  unassignFromClass(profileId: Uuid): Promise<void>;
+  /** Who is assigned to a class this year. */
+  listClassWorkforce(
+    classId: Uuid,
+  ): Promise<Array<{ assignment: ClassAssignment; profile: Profile }>>;
   listWorkforceRows(schoolYearId: Uuid): Promise<WorkforceRow[]>;
   getWorkerDetail(profileId: Uuid, schoolYearId: Uuid): Promise<WorkerDetail | null>;
   setAlwaysRemote(profileId: Uuid, isAlwaysRemote: boolean): Promise<Profile>;

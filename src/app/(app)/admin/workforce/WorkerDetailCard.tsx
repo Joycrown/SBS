@@ -6,9 +6,10 @@ import { Badge, Button, Card, CardHeader, Checkbox, Modal, Skeleton, useToast } 
 import { getRepository } from '@/lib/data/provider';
 import type { PrepSession } from '@/lib/data/types';
 import type { WorkerDetail } from '@/lib/data/repository';
+import { AssignClassControl } from './AssignClassControl';
 import { TODAY } from '@/lib/domain/clock';
 import { formatDate } from '@/lib/domain/calendar';
-import { ATTENDANCE_LABEL } from '@/lib/domain/labels';
+import { ATTENDANCE_LABEL, POSITION_LABEL } from '@/lib/domain/labels';
 import { MARKABLE_LABEL } from '@/lib/domain/attendanceWindow';
 import {
   GRANT_BLOCK_MESSAGE,
@@ -130,7 +131,9 @@ export function WorkerDetailCard({
         subtitle={
           detail.className === null
             ? 'No class this year'
-            : `${detail.className} · ${detail.position ?? 'workforce'}`
+            : `${detail.className}${
+                detail.position === null ? '' : ` · ${POSITION_LABEL[detail.position]}`
+              }`
         }
         action={
           detail.profile.isAlwaysRemote ? (
@@ -174,6 +177,17 @@ export function WorkerDetailCard({
           </div>
         ))}
       </dl>
+
+      <div className="border-t border-slate-100 p-4">
+        <p className="label-micro mb-2">Class assignment</p>
+        <AssignClassControl
+          profileId={profileId}
+          fullName={detail.profile.fullName}
+          classId={detail.classId}
+          position={detail.position}
+          onChanged={load}
+        />
+      </div>
 
       <div className="border-t border-slate-100 px-4">
         <Checkbox
