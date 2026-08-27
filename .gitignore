@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-*/
 /out/
 
 # production
@@ -30,7 +31,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files
+# env files. Only the template is committed: .env.local holds the service role key, the database
+# password, the Resend key and the cron secret. It must never be tracked.
 .env*
 !.env.example
 

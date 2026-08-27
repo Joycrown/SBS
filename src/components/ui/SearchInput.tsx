@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 
@@ -23,6 +23,12 @@ export function SearchInput({
 }: SearchInputProps) {
   const [draft, setDraft] = useState(value);
 
+  // Held in a ref so the debounce below does not restart when the parent re-renders and hands over
+  // a new function. Otherwise a caller passing an inline arrow would have a timer that keeps being
+  // cancelled and never fires.
+  const changeRef = useRef(onChange);
+  changeRef.current = onChange;
+
   useEffect(() => {
     setDraft(value);
   }, [value]);
@@ -30,9 +36,9 @@ export function SearchInput({
   useEffect(() => {
     if (draft === value) return;
 
-    const timer = setTimeout(() => onChange(draft), debounceMs);
+    const timer = setTimeout(() => changeRef.current(draft), debounceMs);
     return () => clearTimeout(timer);
-  }, [draft, debounceMs, onChange, value]);
+  }, [draft, debounceMs, value]);
 
   return (
     <div className={cn('relative', className)}>

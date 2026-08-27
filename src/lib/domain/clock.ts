@@ -1,8 +1,26 @@
 import type { DateOnly } from '@/lib/data/types';
 
+const TIME_ZONE = 'Africa/Lagos';
+
 /**
- * Fixed "today" while the app runs on mock data, so the register's edit window and the greyed
- * Sundays behave predictably in review.
+ * Today in Lagos, not in the viewer's zone.
+ *
+ * The register's edit window and which Sunday is open are decided by the church's calendar, so a
+ * worker travelling abroad must not see a different Sunday from the one their class is recording.
+ * Lagos has no daylight saving, but formatting in the zone rather than adding a fixed offset keeps
+ * this correct regardless.
  */
-// TODO: replace with the real Africa/Lagos date once the backend lands in SBS-80.
-export const TODAY: DateOnly = '2026-09-13';
+export function today(): DateOnly {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+/**
+ * Evaluated once per page load. Screens compare dates during a render pass, and a value that
+ * changed mid-render could show a Sunday as both open and closed.
+ */
+export const TODAY: DateOnly = today();

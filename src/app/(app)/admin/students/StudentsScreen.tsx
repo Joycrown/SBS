@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Download, GraduationCap, Upload } from 'lucide-react';
+import { Download, GraduationCap, UserPlus } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -20,6 +20,8 @@ import {
   TableRow,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { loadFailureMessage } from '@/lib/utils/errorMessage';
+import { NewStudentFlow } from './NewStudentFlow';
 import type { ClassWithContext } from '@/lib/data/repository';
 import type { Category, Student } from '@/lib/data/types';
 
@@ -35,8 +37,10 @@ export function StudentsScreen() {
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [classId, setClassId] = useState('');
+  const [showArchived, setShowArchived] = useState(false);
   const [offset, setOffset] = useState(0);
   const [isBusy, setBusy] = useState(true);
+  const [isAdding, setAdding] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,7 +56,7 @@ export function StudentsScreen() {
         setCategories(categoryRows);
         setClasses(classRows);
       } catch (error) {
-        setLoadError(error instanceof Error ? error.message : 'Could not load filters');
+        setLoadError(loadFailureMessage(error, 'filters'));
       }
     })();
   }, [repository]);
@@ -64,6 +68,7 @@ export function StudentsScreen() {
         ...(search === '' ? {} : { search }),
         ...(categoryId === '' ? {} : { categoryId }),
         ...(classId === '' ? {} : { classId }),
+        ...(showArchived ? { includeInactive: true } : {}),
         limit: PAGE_SIZE,
         offset,
       });
@@ -71,11 +76,11 @@ export function StudentsScreen() {
       setTotal(page.total);
       setLoadError(null);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load students');
+      setLoadError(loadFailureMessage(error, 'students'));
     } finally {
       setBusy(false);
     }
-  }, [repository, search, categoryId, classId, offset]);
+  }, [repository, search, categoryId, classId, showArchived, offset]);
 
   useEffect(() => {
     void load();
@@ -84,7 +89,7 @@ export function StudentsScreen() {
   // Filters describe a different result set, so paging restarts.
   useEffect(() => {
     setOffset(0);
-  }, [search, categoryId, classId]);
+  }, [search, categoryId, classId, showArchived]);
 
   const visibleClasses = useMemo(
     () =>
@@ -160,9 +165,20 @@ export function StudentsScreen() {
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <Badge tone="primary">
-            {total} {total === 1 ? 'student' : 'students'}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-3">
+            <Badge tone="primary">
+              {total} {total === 1 ? 'student' : 'students'}
+            </Badge>
+            <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+              <input
+                type="checkbox"
+                checked={showArchived}
+                onChange={(event) => setShowArchived(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-2 focus:ring-primary/40"
+              />
+              Include archived
+            </label>
+          </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
@@ -172,13 +188,10 @@ export function StudentsScreen() {
               <Download aria-hidden className="h-4 w-4" />
               Export view
             </Button>
-            <Link
-              href="/admin/students/import"
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-medium text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-            >
-              <Upload aria-hidden className="h-4 w-4" />
-              Import CSV
-            </Link>
+            <Button onClick={() => setAdding(true)}>
+              <UserPlus aria-hidden className="h-4 w-4" />
+              Add student
+            </Button>
           </div>
         </div>
       </Card>
@@ -218,12 +231,15 @@ export function StudentsScreen() {
                 {students.map((student) => (
                   <TableRow key={student.id}>
                     <TableCell isPinned>
-                      <Link
-                        href={`/admin/students/${student.id}` as `/admin/students/${string}`}
-                        className="flex min-h-11 items-center font-medium text-primary hover:underline"
-                      >
-                        {student.fullName}
-                      </Link>
+                      <div className="flex min-h-11 items-center gap-2">
+                        <Link
+                          href={`/admin/students/${student.id}` as `/admin/students/${string}`}
+                          className="font-medium text-primary hover:underline"
+                        >
+                          {student.fullName}
+                        </Link>
+                        {student.isActive ? null : <Badge tone="neutral">Archived</Badge>}
+                      </div>
                     </TableCell>
                     <TableCell className="text-slate-500">{student.studentCode}</TableCell>
                     <TableCell className="capitalize">{student.gender}</TableCell>
@@ -245,6 +261,13 @@ export function StudentsScreen() {
           </>
         )}
       </Card>
+
+      <NewStudentFlow
+        isOpen={isAdding}
+        classes={classes}
+        onClose={() => setAdding(false)}
+        onCreated={load}
+      />
     </div>
   );
 }

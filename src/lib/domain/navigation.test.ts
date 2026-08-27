@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   NAV_ITEMS,
   activeNavHref,
+  canVisit,
   groupNavItems,
   landingHref,
+  parentHref,
   visibleNavItems,
 } from './navigation';
 
@@ -60,7 +62,7 @@ describe('visibleNavItems', () => {
     const items = visibleNavItems({ roles: ['super_admin'], hasClassAssignment: false });
 
     expect(items.map((i) => i.href)).toContain('/admin');
-    expect(items.map((i) => i.href)).toContain('/admin/audit');
+    expect(items.map((i) => i.href)).toContain('/admin/reports');
   });
 
   it('hides administration items from workforce', () => {
@@ -123,6 +125,10 @@ describe('activeNavHref', () => {
     expect(activeNavHref('/admin/students/student-1', items)).toBe('/admin/students');
   });
 
+  it('keeps Classes active on a single class roster', () => {
+    expect(activeNavHref('/admin/classes/class-adults-a', items)).toBe('/admin/classes');
+  });
+
   it('keeps the dashboard active only on its own path', () => {
     expect(activeNavHref('/admin', items)).toBe('/admin');
   });
@@ -133,6 +139,71 @@ describe('activeNavHref', () => {
 
   it('returns null when nothing matches', () => {
     expect(activeNavHref('/somewhere-else', items)).toBeNull();
+  });
+});
+
+describe('canVisit', () => {
+  const admin = visibleNavItems({ roles: ['super_admin'], hasClassAssignment: false });
+  const teacher = visibleNavItems({ roles: ['workforce'], hasClassAssignment: true });
+
+  it('permits a destination the person can see', () => {
+    expect(canVisit('/admin/classes', admin)).toBe(true);
+    expect(canVisit('/class/register', teacher)).toBe(true);
+  });
+
+  it('permits a sub-page hanging off a visible destination', () => {
+    expect(canVisit('/admin/classes/class-adults-a', admin)).toBe(true);
+    expect(canVisit('/admin/students/student-0001', admin)).toBe(true);
+  });
+
+  it('refuses an admin route for class workforce', () => {
+    expect(canVisit('/admin/classes', teacher)).toBe(false);
+    expect(canVisit('/admin/classes/class-adults-a', teacher)).toBe(false);
+    expect(canVisit('/admin', teacher)).toBe(false);
+  });
+
+  it('refuses a class route for a worker with no assignment', () => {
+    const unassigned = visibleNavItems({ roles: ['workforce'], hasClassAssignment: false });
+
+    expect(canVisit('/class/register', unassigned)).toBe(false);
+    expect(canVisit('/me/attendance', unassigned)).toBe(true);
+  });
+
+  it('permits paths outside the navigation tree, which render their own shell', () => {
+    expect(canVisit('/login', teacher)).toBe(true);
+    expect(canVisit('/', teacher)).toBe(true);
+  });
+});
+
+describe('parentHref', () => {
+  const items = visibleNavItems({
+    roles: ['super_admin', 'workforce'],
+    hasClassAssignment: true,
+  });
+
+  it('returns nothing for a navigation destination', () => {
+    expect(parentHref('/admin/students', items)).toBeNull();
+    expect(parentHref('/class/register', items)).toBeNull();
+    expect(parentHref('/admin', items)).toBeNull();
+  });
+
+  it('returns the nearest destination above a sub-page', () => {
+    expect(parentHref('/admin/students/student-0001', items)).toBe('/admin/students');
+    expect(parentHref('/admin/workforce/import', items)).toBe('/admin/workforce');
+  });
+
+  it('climbs past segments that are not destinations', () => {
+    expect(parentHref('/admin/students/student-0001/scores', items)).toBe('/admin/students');
+  });
+
+  it('returns nothing for a path outside the navigation tree', () => {
+    expect(parentHref('/somewhere/else', items)).toBeNull();
+  });
+
+  it('never points at a destination the person cannot see', () => {
+    const workforceOnly = visibleNavItems({ roles: ['workforce'], hasClassAssignment: true });
+
+    expect(parentHref('/admin/students/student-0001', workforceOnly)).toBeNull();
   });
 });
 

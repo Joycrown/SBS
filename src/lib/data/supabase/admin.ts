@@ -1,0 +1,1315 @@
+import { isSunday, prepDateForSunday, quarterSundays } from '@/lib/domain/calendar';
+import { recalculateQuarters, yearEndFrom } from '@/lib/domain/quarterEdit';
+import { sessionScore } from '@/lib/domain/scoring';
+import { planSchoolYear } from '@/lib/domain/schoolYearPlan';
+import type { DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
+import type {
+  AdminOverview,
+  CommitReshuffleInput,
+  CreateSchoolYearInput,
+  FrequentAbsenceRow,
+  OfferingSummaryRow,
+  QuarterReportRow,
+  QuarterUsage,
+  RegisterGrid,
+  ReshuffleCandidateRow,
+  ScoreRanking,
+  WorkforceReportRow,
+} from '@/lib/data/repository';
+import {
+  toCategory,
+  toClassSession,
+  toPrepSession,
+  toProfile,
+  toQuarter,
+  toRegisterEntry,
+  toSchoolYear,
+  toStudent,
+} from '@/lib/supabase/mappers';
+import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
+import { isFrequentlyAbsent } from '@/lib/domain/absence';
+import { CONVERSION_THRESHOLD, today } from './shared';
+
+export async function updateYearAllowances(
+  client: Client,
+  schoolYearId: Uuid,
+  freeThursdayAllowance: number,
+  weeklyGrantAllowance: number,
+): Promise<SchoolYear> {
+  if (freeThursdayAllowance < 0 || weeklyGrantAllowance < 0) {
+    throw new Error('Allowances cannot be negative.');
+  }
+
+  const row = unwrap(
+    await client
+      .from('school_years')
+      .update({
+        free_thursday_allowance: freeThursdayAllowance,
+        weekly_grant_allowance: weeklyGrantAllowance,
+      })
+      .eq('id', schoolYearId)
+      .select('*')
+      .single(),
+    'Saving the allowances',
+  );
+
+  return toSchoolYear(row);
+}
+
+/**
+ * Opens the next year as a draft: the year, its quarters, and every Sunday and Thursday.
+ *
+ * Created as a draft rather than active because only one year may be active at a time and the
+ * current one has to be closed first. Classes are not created here — they come from the reshuffle,
+ * which decides how many each category needs.
+ */
+export async function createSchoolYear(
+  client: Client,
+  input: CreateSchoolYearInput,
+): Promise<SchoolYear> {
+  if (!isSunday(input.firstSunday)) {
+    throw new Error('A school year has to begin on a Sunday.');
+  }
+  if (input.freeThursdayAllowance < 0 || input.weeklyGrantAllowance < 0) {
+    throw new Error('Allowances cannot be negative.');
+  }
+
+  const plan = planSchoolYear(input.firstSunday, input.lessonCounts);
+
+  const year = unwrap(
+    await client
+      .from('school_years')
+      .insert({
+        label: input.label,
+        starts_on: plan.startsOn,
+        ends_on: plan.endsOn,
+        status: 'draft',
+        free_thursday_allowance: input.freeThursdayAllowance,
+        weekly_grant_allowance: input.weeklyGrantAllowance,
+      })
+      .select('*')
+      .single(),
+    'Creating the school year',
+  );
+
+  const quarters = unwrap(
+    await client
+      .from('quarters')
+      .insert(
+        plan.quarters.map((quarter) => ({
+          school_year_id: year.id,
+          ordinal: quarter.ordinal,
+          label: quarter.label,
+          starts_on: quarter.startsOn,
+          ends_on: quarter.endsOn,
+          lesson_count: quarter.lessonCount,
+        })),
+      )
+      .select('id, ordinal'),
+    'Creating the quarters',
+  );
+
+  const quarterId = new Map(quarters.map((row) => [row.ordinal, row.id]));
+
+  unwrap(
+    await client
+      .from('prep_sessions')
+      .insert(
+        plan.thursdays.map((thursday) => ({
+          school_year_id: year.id,
+          quarter_id: quarterId.get(thursday.ordinal) ?? null,
+          session_date: thursday.date,
+          mode: 'physical' as const,
+        })),
+      )
+      .select('id'),
+    'Creating the Thursday calendar',
+  );
+
+  return toSchoolYear(year);
+}
+
+export async function renameSchoolYear(
+  client: Client,
+  schoolYearId: Uuid,
+  label: string,
+): Promise<SchoolYear> {
+  const trimmed = label.trim();
+  if (trimmed === '') throw new Error('A school year needs a name.');
+
+  const row = unwrap(
+    await client
+      .from('school_years')
+      .update({ label: trimmed })
+      .eq('id', schoolYearId)
+      .select('*')
+      .single(),
+    'Renaming the school year',
+  );
+
+  return toSchoolYear(row);
+}
+
+/**
+ * Quarters with the count of Sundays that already carry something.
+ *
+ * A register entry or an offering both count: either makes a Sunday a record of what happened, and
+ * moving it would strand that record on a date the class no longer meets.
+ */
+export async function listQuarterUsage(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<QuarterUsage[]> {
+  const quarters = unwrap(
+    await client
+      .from('quarters')
+      .select('*')
+      .eq('school_year_id', schoolYearId)
+      .order('ordinal'),
+    'Loading quarters',
+  );
+  if (quarters.length === 0) return [];
+
+  const sessions = unwrap(
+    await client
+      .from('class_sessions')
+      .select('id, quarter_id, offering_amount, register_entries(id)')
+      .in(
+        'quarter_id',
+        quarters.map((row) => row.id),
+      ),
+    'Loading the calendar',
+  );
+
+  return quarters.map((quarter) => ({
+    quarter: toQuarter(quarter),
+    recordedSessions: sessions.filter((session) => {
+      if (session.quarter_id !== quarter.id) return false;
+      if (session.offering_amount !== null) return true;
+      return embedded<Array<{ id: Uuid }>>(session.register_entries).length > 0;
+    }).length,
+  }));
+}
+
+/**
+ * Changes how many lessons each quarter holds and rewrites the calendar from there.
+ *
+ * A quarter's length decides where the next one begins, so shortening one pulls every later quarter
+ * earlier. Only quarters that actually move are rewritten, and only their unrecorded Sundays are
+ * replaced — an untouched quarter keeps its existing session rows and their ids.
+ */
+export async function setQuarterLessonCounts(
+  client: Client,
+  schoolYearId: Uuid,
+  counts: ReadonlyArray<{ quarterId: Uuid; lessonCount: 12 | 13 }>,
+): Promise<{ movedQuarters: number; sundaysRebuilt: number }> {
+  const year = unwrapMaybe(
+    await client.from('school_years').select('starts_on').eq('id', schoolYearId).maybeSingle(),
+    'Loading the school year',
+  );
+  if (year === null) throw new Error('That school year could not be found.');
+
+  const usage = await listQuarterUsage(client, schoolYearId);
+  const requested = new Map(counts.map((entry) => [entry.quarterId, entry.lessonCount]));
+
+  const shapes = usage.map((entry) => ({
+    ordinal: entry.quarter.ordinal,
+    lessonCount: requested.get(entry.quarter.id) ?? entry.quarter.lessonCount,
+    startsOn: entry.quarter.startsOn,
+  }));
+
+  const planned = recalculateQuarters({ firstSunday: year.starts_on, quarters: shapes });
+
+  // Refused before anything is written: a partial rewrite would leave the calendar inconsistent.
+  for (const [index, quarter] of planned.entries()) {
+    const existing = usage[index];
+    if (existing === undefined) continue;
+
+    const changed =
+      quarter.moved ||
+      quarter.lessonCount !== existing.quarter.lessonCount ||
+      quarter.endsOn !== existing.quarter.endsOn;
+
+    if (changed && existing.recordedSessions > 0) {
+      throw new Error(
+        `${existing.quarter.label} already has ${existing.recordedSessions} recorded ${
+          existing.recordedSessions === 1 ? 'Sunday' : 'Sundays'
+        }, so its dates cannot change.`,
+      );
+    }
+  }
+
+  const classIds = unwrap(
+    await client.from('classes').select('id').eq('school_year_id', schoolYearId),
+    'Loading classes',
+  ).map((row) => row.id);
+
+  let movedQuarters = 0;
+  let sundaysRebuilt = 0;
+
+  for (const [index, quarter] of planned.entries()) {
+    const existing = usage[index];
+    if (existing === undefined) continue;
+
+    const unchanged =
+      !quarter.moved &&
+      quarter.lessonCount === existing.quarter.lessonCount &&
+      quarter.endsOn === existing.quarter.endsOn;
+    if (unchanged) continue;
+
+    movedQuarters += 1;
+
+    unwrap(
+      await client
+        .from('quarters')
+        .update({
+          lesson_count: quarter.lessonCount,
+          starts_on: quarter.startsOn,
+          ends_on: quarter.endsOn,
+        })
+        .eq('id', existing.quarter.id)
+        .select('id')
+        .single(),
+      `Saving ${existing.quarter.label}`,
+    );
+
+    // The Sundays are derived from the dates, so they are replaced rather than reconciled. Safe
+    // only because the check above proved none of them carries a record.
+    unwrap(
+      await client.from('class_sessions').delete().eq('quarter_id', existing.quarter.id).select('id'),
+      'Clearing the old calendar',
+    );
+
+    if (classIds.length === 0) continue;
+
+    const rows = quarter.sundays.flatMap((sunday, week) =>
+      classIds.map((classId) => ({
+        class_id: classId,
+        quarter_id: existing.quarter.id,
+        session_date: sunday,
+        week_ordinal: week + 1,
+      })),
+    );
+
+    unwrap(
+      await client.from('class_sessions').insert(rows).select('id'),
+      'Rebuilding the calendar',
+    );
+    sundaysRebuilt += quarter.sundays.length;
+
+    // The Thursdays hang off the Sundays, so they move with them. Any that already carry attendance
+    // are left alone: a recorded prep session is a record of what happened.
+    const prep = unwrap(
+      await client
+        .from('prep_sessions')
+        .select('id, session_date, prep_attendance(id)')
+        .eq('quarter_id', existing.quarter.id),
+      'Loading prep sessions',
+    );
+
+    const removable = prep.filter(
+      (row) => embedded<Array<{ id: Uuid }>>(row.prep_attendance).length === 0,
+    );
+
+    if (removable.length > 0) {
+      unwrap(
+        await client
+          .from('prep_sessions')
+          .delete()
+          .in(
+            'id',
+            removable.map((row) => row.id),
+          )
+          .select('id'),
+        'Clearing the old Thursdays',
+      );
+    }
+
+    const kept = new Set(
+      prep
+        .filter((row) => embedded<Array<{ id: Uuid }>>(row.prep_attendance).length > 0)
+        .map((row) => row.session_date),
+    );
+
+    const thursdays = quarter.sundays
+      .map((sunday) => prepDateForSunday(sunday))
+      .filter((date) => !kept.has(date));
+
+    if (thursdays.length > 0) {
+      unwrap(
+        await client
+          .from('prep_sessions')
+          .insert(
+            thursdays.map((date) => ({
+              school_year_id: schoolYearId,
+              quarter_id: existing.quarter.id,
+              session_date: date,
+              mode: 'physical' as const,
+            })),
+          )
+          .select('id'),
+        'Rebuilding the Thursdays',
+      );
+    }
+  }
+
+  // The year ends when its last quarter does.
+  const lastEnd = yearEndFrom(planned);
+  if (lastEnd !== null && movedQuarters > 0) {
+    unwrap(
+      await client
+        .from('school_years')
+        .update({ ends_on: lastEnd })
+        .eq('id', schoolYearId)
+        .select('id')
+        .single(),
+      'Saving the school year dates',
+    );
+  }
+
+  return { movedQuarters, sundaysRebuilt };
+}
+
+/**
+ * Closes the active year and activates this one.
+ *
+ * Every open enrolment in the outgoing year is ended with `year_ended`, so the reshuffle starts from
+ * a clean slate and last year's class stays on each student's record. The order matters: only one
+ * year may be active, enforced by a partial unique index, so the old one must close first.
+ */
+export async function activateSchoolYear(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<SchoolYear> {
+  const target = unwrapMaybe(
+    await client.from('school_years').select('*').eq('id', schoolYearId).maybeSingle(),
+    'Loading the school year',
+  );
+  if (target === null) throw new Error('That school year could not be found.');
+  if (target.status === 'active') return toSchoolYear(target);
+  if (target.status === 'closed') {
+    throw new Error('A closed year cannot be reopened.');
+  }
+
+  const current = unwrapMaybe(
+    await client.from('school_years').select('id, ends_on').eq('status', 'active').maybeSingle(),
+    'Loading the active school year',
+  );
+
+  if (current !== null) {
+    unwrap(
+      await client
+        .from('enrollments')
+        .update({ ended_on: current.ends_on, end_reason: 'year_ended' })
+        .eq('school_year_id', current.id)
+        .is('ended_on', null)
+        .select('id'),
+      'Closing enrolments',
+    );
+
+    unwrap(
+      await client
+        .from('school_years')
+        .update({ status: 'closed' })
+        .eq('id', current.id)
+        .select('id')
+        .single(),
+      'Closing the school year',
+    );
+  }
+
+  const activated = unwrap(
+    await client
+      .from('school_years')
+      .update({ status: 'active' })
+      .eq('id', schoolYearId)
+      .select('*')
+      .single(),
+    'Activating the school year',
+  );
+
+  return toSchoolYear(activated);
+}
+
+/**
+ * Applies a reshuffle plan: each student's open enrolment ends and a new one opens in the class the
+ * plan assigns them.
+ *
+ * Classes named by the plan are created if the year does not have them yet, and their Sunday
+ * calendar is generated to match the existing classes, or the new class could record nothing.
+ */
+export async function commitReshuffle(
+  client: Client,
+  input: CommitReshuffleInput,
+): Promise<{ moved: number }> {
+  if (input.placements.length === 0) return { moved: 0 };
+
+  const existing = unwrap(
+    await client
+      .from('classes')
+      .select('id, name')
+      .eq('school_year_id', input.schoolYearId)
+      .eq('category_id', input.categoryId),
+    'Loading classes',
+  );
+
+  const classId = new Map(existing.map((row) => [row.name, row.id]));
+  const needed = [...new Set(input.placements.map((placement) => placement.className))];
+  const missing = needed.filter((name) => !classId.has(name));
+
+  if (missing.length > 0) {
+    const created = unwrap(
+      await client
+        .from('classes')
+        .insert(
+          missing.map((name) => ({
+            school_year_id: input.schoolYearId,
+            category_id: input.categoryId,
+            name,
+            capacity: 30,
+          })),
+        )
+        .select('id, name'),
+      'Creating classes',
+    );
+
+    for (const row of created) classId.set(row.name, row.id);
+    await generateSessionsFor(
+      client,
+      input.schoolYearId,
+      created.map((row) => row.id),
+    );
+  }
+
+  const studentIds = input.placements.map((placement) => placement.studentId);
+
+  // End the outgoing enrolments in one statement: one per student would be hundreds of round trips.
+  unwrap(
+    await client
+      .from('enrollments')
+      .update({ ended_on: today(), end_reason: 'year_ended' })
+      .in('student_id', studentIds)
+      .is('ended_on', null)
+      .select('id'),
+    'Closing the previous enrolments',
+  );
+
+  const rows = input.placements.flatMap((placement) => {
+    const target = classId.get(placement.className);
+    // A placement naming a class that could not be created is skipped rather than guessed at.
+    if (target === undefined) return [];
+
+    return [
+      {
+        student_id: placement.studentId,
+        class_id: target,
+        school_year_id: input.schoolYearId,
+        started_on: today(),
+      },
+    ];
+  });
+
+  unwrap(
+    await client.from('enrollments').insert(rows).select('id'),
+    'Opening the new enrolments',
+  );
+
+  return { moved: rows.length };
+}
+
+/** Gives a newly created class the same Sundays every other class in the year already has. */
+async function generateSessionsFor(
+  client: Client,
+  schoolYearId: Uuid,
+  classIds: readonly Uuid[],
+): Promise<void> {
+  if (classIds.length === 0) return;
+
+  const quarters = unwrap(
+    await client
+      .from('quarters')
+      .select('id, starts_on, lesson_count')
+      .eq('school_year_id', schoolYearId)
+      .order('ordinal'),
+    'Loading quarters',
+  );
+
+  const rows = quarters.flatMap((quarter) =>
+    quarterSundays(quarter.starts_on, quarter.lesson_count).flatMap((sunday, index) =>
+      classIds.map((id) => ({
+        class_id: id,
+        quarter_id: quarter.id,
+        session_date: sunday,
+        week_ordinal: index + 1,
+      })),
+    ),
+  );
+
+  if (rows.length === 0) return;
+
+  unwrap(
+    await client.from('class_sessions').insert(rows).select('id'),
+    'Creating the Sunday calendar',
+  );
+}
+
+export async function getAdminOverview(
+  client: Client,
+  on: DateOnly,
+): Promise<AdminOverview | null> {
+  const yearRow = unwrapMaybe(
+    await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
+    'Loading the active school year',
+  );
+  if (yearRow === null) return null;
+
+  const year = toSchoolYear(yearRow);
+
+  const [quarterResult, classResult, categoryResult] = await Promise.all([
+    client
+      .from('quarters')
+      .select('*')
+      .eq('school_year_id', year.id)
+      .lte('starts_on', on)
+      .gte('ends_on', on)
+      .maybeSingle(),
+    client
+      .from('classes')
+      .select('id, name, category_id')
+      .eq('school_year_id', year.id)
+      .eq('is_archived', false),
+    client.from('categories').select('*').order('display_order'),
+  ]);
+
+  const quarterRow = unwrapMaybe(quarterResult, 'Loading the current quarter');
+  const classes = unwrap(classResult, 'Loading classes');
+  const categories = unwrap(categoryResult, 'Loading categories');
+
+  const quarter = quarterRow === null ? null : toQuarter(quarterRow);
+  const classIds = classes.map((row) => row.id);
+
+  // The quarter's Sundays with their marks embedded, so finding this week and counting who has
+  // been marked is one round trip rather than two. Only Sundays up to today are fetched: future
+  // weeks contribute nothing but rows.
+  const [sessionResult, enrolmentResult, prepData, visitorData] = await Promise.all([
+    quarter === null || classIds.length === 0
+      ? Promise.resolve([])
+      : client
+          .from('class_sessions')
+          .select(
+            'id, class_id, session_date, week_ordinal, offering_amount, register_entries(id)',
+          )
+          .eq('quarter_id', quarter.id)
+          .in('class_id', classIds)
+          .lte('session_date', on)
+          .then((result) => unwrap(result, 'Loading the quarter calendar')),
+    classIds.length === 0
+      ? Promise.resolve([])
+      : client
+          .from('enrollments')
+          .select('class_id, started_on, ended_on')
+          .in('class_id', classIds)
+          .then((result) => unwrap(result, 'Loading enrolment')),
+    prepSummary(client, year.id, on),
+    convertibleVisitorCount(client, year.id),
+  ]);
+
+  const sessions = sessionResult;
+  const openEnrolments = enrolmentResult;
+
+  // The Sunday currently open for recording, or the most recent one that has passed.
+  const thisWeek =
+    [...new Set(sessions.map((row) => row.session_date))].sort((a, b) => b.localeCompare(a))[0] ??
+    null;
+
+  const weekSessions = sessions.filter((row) => row.session_date === thisWeek);
+
+  const outstanding: AdminOverview['outstandingClasses'] = [];
+  let complete = 0;
+
+  for (const cls of classes) {
+    const session = weekSessions.find((row) => row.class_id === cls.id);
+    if (session === undefined) continue;
+
+    const enrolled = openEnrolments.filter(
+      (row) =>
+        row.class_id === cls.id &&
+        row.started_on <= session.session_date &&
+        (row.ended_on === null || row.ended_on >= session.session_date),
+    ).length;
+    const marked = embedded<Array<{ id: Uuid }>>(session.register_entries).length;
+
+    if (marked >= enrolled && marked > 0) complete += 1;
+    else outstanding.push({ classId: cls.id, className: cls.name, unmarked: enrolled - marked });
+  }
+
+  const offeringOf = (rows: typeof sessions): number =>
+    rows.reduce((sum, row) => sum + Number(row.offering_amount ?? 0), 0);
+
+  return {
+    year,
+    quarter,
+    weekOrdinal: weekSessions[0]?.week_ordinal ?? null,
+    // A quarter's lessons plus its closing revision Sunday, rather than a count of rows: only
+    // Sundays up to today are loaded, so counting them would shrink the quarter as it progresses.
+    totalWeeks: quarter === null ? 0 : quarter.lessonCount + 1,
+    registersDue: classes.length,
+    registersComplete: complete,
+    outstandingClasses: outstanding,
+    enrolmentByCategory: categories.map((category) => {
+      const categoryClassIds = new Set(
+        classes.filter((row) => row.category_id === category.id).map((row) => row.id),
+      );
+      return {
+        category: toCategory(category),
+        students: openEnrolments.filter(
+          (row) => categoryClassIds.has(row.class_id) && row.ended_on === null,
+        ).length,
+      };
+    }),
+    offeringThisWeek: offeringOf(weekSessions),
+    offeringThisQuarter: offeringOf(sessions),
+    prepLastSession: prepData.last,
+    pendingPassRequests: prepData.pending,
+    visitorsAwaitingConversion: visitorData,
+  };
+}
+
+/**
+ * The last Thursday that has happened and the next one that has not, with their counts.
+ *
+ * Both are fetched by embedding their child rows rather than querying for them afterwards: the
+ * dashboard is the first screen anyone opens, and a chain of dependent round trips is what makes it
+ * feel slow on a phone.
+ */
+async function prepSummary(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<{ last: AdminOverview['prepLastSession']; pending: number }> {
+  const [pastResult, nextResult] = await Promise.all([
+    client
+      .from('prep_sessions')
+      .select('*, prep_attendance(status)')
+      .eq('school_year_id', schoolYearId)
+      .lte('session_date', on)
+      .order('session_date', { ascending: false })
+      .limit(1),
+    client
+      .from('prep_sessions')
+      .select('id, pass_requests(id)')
+      .eq('school_year_id', schoolYearId)
+      .gte('session_date', on)
+      .order('session_date')
+      .limit(1),
+  ]);
+
+  const past = unwrap(pastResult, 'Loading prep sessions')[0];
+  const next = unwrap(nextResult, 'Loading the next prep session')[0];
+
+  const records =
+    past === undefined ? [] : embedded<Array<{ status: string }>>(past.prep_attendance);
+  const pending =
+    next === undefined ? [] : embedded<Array<{ id: Uuid }>>(next.pass_requests);
+
+  return {
+    last:
+      past === undefined
+        ? null
+        : {
+            session: toPrepSession(past),
+            present: records.filter((row) => row.status !== 'absent').length,
+            absent: records.filter((row) => row.status === 'absent').length,
+          },
+    pending: pending.length,
+  };
+}
+
+/**
+ * Visitors who have attended enough Sundays to be enrolled.
+ *
+ * One query with the attendance embedded, rather than listing visitors and then counting marks:
+ * the second query would have to name every visitor id, which grows with the year.
+ */
+async function convertibleVisitorCount(client: Client, schoolYearId: Uuid): Promise<number> {
+  const visitors = unwrap(
+    await client
+      .from('visitors')
+      .select('id, visitor_attendance(attendance)')
+      .eq('school_year_id', schoolYearId)
+      .is('converted_student_id', null),
+    'Loading visitors',
+  );
+
+  return visitors.filter((row) => {
+    const marks = embedded<Array<{ attendance: string }>>(row.visitor_attendance);
+    return marks.filter((mark) => mark.attendance !== 'absent').length >= CONVERSION_THRESHOLD;
+  }).length;
+}
+
+export async function listReshuffleCandidates(
+  client: Client,
+  categoryId: Uuid,
+  schoolYearId: Uuid,
+): Promise<ReshuffleCandidateRow[]> {
+  const classes = unwrap(
+    await client
+      .from('classes')
+      .select('id, name')
+      .eq('category_id', categoryId)
+      .eq('school_year_id', schoolYearId),
+    'Loading classes',
+  );
+  if (classes.length === 0) return [];
+
+  const classIds = classes.map((row) => row.id);
+
+  const enrolments = unwrap(
+    await client
+      .from('enrollments')
+      .select('class_id, students!inner(id, full_name, gender)')
+      .in('class_id', classIds)
+      .is('ended_on', null),
+    'Loading enrolment',
+  );
+  if (enrolments.length === 0) return [];
+
+  const studentIds = enrolments.map(
+    (row) => embedded<{ id: Uuid }>(row.students).id,
+  );
+
+  const attended = unwrap(
+    await client
+      .from('register_entries')
+      .select('student_id')
+      .in('student_id', studentIds)
+      .neq('attendance', 'absent'),
+    'Counting attendance',
+  );
+
+  return enrolments
+    .map<ReshuffleCandidateRow>((row) => {
+      const student = embedded<{ id: Uuid; full_name: string; gender: 'male' | 'female' }>(
+        row.students,
+      );
+
+      return {
+        studentId: student.id,
+        fullName: student.full_name,
+        gender: student.gender,
+        attendedCount: attended.filter((entry) => entry.student_id === student.id).length,
+        previousClassId: row.class_id,
+        previousClassName: classes.find((cls) => cls.id === row.class_id)?.name ?? null,
+      };
+    })
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+}
+
+
+export async function getRegisterGrid(
+  client: Client,
+  classId: Uuid,
+  quarterId: Uuid,
+  on: DateOnly,
+): Promise<RegisterGrid> {
+  const [sessionResult, enrolmentResult] = await Promise.all([
+    client
+      .from('class_sessions')
+      .select('*')
+      .eq('class_id', classId)
+      .eq('quarter_id', quarterId)
+      .lte('session_date', on)
+      .order('week_ordinal'),
+    client
+      .from('enrollments')
+      .select('students!inner(*)')
+      .eq('class_id', classId)
+      .is('ended_on', null),
+  ]);
+
+  const sessions = unwrap(sessionResult, 'Loading Sundays').map(toClassSession);
+  const students = unwrap(enrolmentResult, 'Loading the roster')
+    .map((row) => toStudent(embedded<Row<'students'>>(row.students)))
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+  const entries =
+    sessions.length === 0
+      ? []
+      : unwrap(
+          await client
+            .from('register_entries')
+            .select('*')
+            .in(
+              'class_session_id',
+              sessions.map((session) => session.id),
+            ),
+          'Loading the register',
+        ).map(toRegisterEntry);
+
+  const rows = students.map((student) => {
+    const cells = sessions.map((session) => ({
+      sessionId: session.id,
+      entry:
+        entries.find(
+          (entry) => entry.classSessionId === session.id && entry.studentId === student.id,
+        ) ?? null,
+    }));
+
+    const marked = cells.filter((cell) => cell.entry !== null);
+
+    return {
+      student,
+      entries: cells,
+      recorded: marked.length,
+      total: marked.reduce(
+        (sum, cell) =>
+          sum +
+          (cell.entry === null
+            ? 0
+            : sessionScore({
+                attendance: cell.entry.attendance,
+                participation: cell.entry.participationScore,
+                classwork: cell.entry.classworkScore,
+              })),
+        0,
+      ),
+    };
+  });
+
+  const sessionTotals = sessions.map((session) => {
+    const marks = entries.filter((entry) => entry.classSessionId === session.id);
+    const scores = marks.map((entry) =>
+      sessionScore({
+        attendance: entry.attendance,
+        participation: entry.participationScore,
+        classwork: entry.classworkScore,
+      }),
+    );
+
+    return {
+      sessionId: session.id,
+      present: marks.filter((entry) => entry.attendance !== 'absent').length,
+      absent: marks.filter((entry) => entry.attendance === 'absent').length,
+      average:
+        scores.length === 0 ? 0 : scores.reduce((sum, score) => sum + score, 0) / scores.length,
+    };
+  });
+
+  return { sessions, rows, sessionTotals };
+}
+
+export async function listScoreRankings(
+  client: Client,
+  scope: { classId?: Uuid; categoryId?: Uuid },
+  quarterId?: Uuid,
+): Promise<ScoreRanking[]> {
+  let classRequest = client.from('classes').select('id, name');
+  if (scope.classId !== undefined) classRequest = classRequest.eq('id', scope.classId);
+  else if (scope.categoryId !== undefined) {
+    classRequest = classRequest.eq('category_id', scope.categoryId);
+  }
+
+  const classes = unwrap(await classRequest, 'Loading classes');
+  if (classes.length === 0) return [];
+
+  const classIds = classes.map((row) => row.id);
+
+  let sessionRequest = client.from('class_sessions').select('id').in('class_id', classIds);
+  if (quarterId !== undefined) sessionRequest = sessionRequest.eq('quarter_id', quarterId);
+
+  const [sessionResult, enrolmentResult] = await Promise.all([
+    sessionRequest,
+    client
+      .from('enrollments')
+      .select('class_id, students!inner(*)')
+      .in('class_id', classIds)
+      .is('ended_on', null),
+  ]);
+
+  const sessionIds = unwrap(sessionResult, 'Loading Sundays').map((row) => row.id);
+  const enrolments = unwrap(enrolmentResult, 'Loading the roster');
+  if (enrolments.length === 0) return [];
+
+  const entries =
+    sessionIds.length === 0
+      ? []
+      : unwrap(
+          await client
+            .from('register_entries')
+            .select('student_id, attendance, participation_score, classwork_score')
+            .in('class_session_id', sessionIds),
+          'Loading scores',
+        );
+
+  const scored = enrolments
+    .map((row) => {
+      const student = toStudent(embedded<Row<'students'>>(row.students));
+      const marks = entries.filter((entry) => entry.student_id === student.id);
+      const total = marks.reduce(
+        (sum, entry) =>
+          sum +
+          sessionScore({
+            attendance: entry.attendance,
+            participation: entry.participation_score,
+            classwork: entry.classwork_score,
+          }),
+        0,
+      );
+
+      return {
+        student,
+        className: classes.find((cls) => cls.id === row.class_id)?.name ?? '',
+        sessionsRecorded: marks.length,
+        totalScore: total,
+        averageScore: marks.length === 0 ? 0 : total / marks.length,
+      };
+    })
+    .sort(
+      (a, b) => b.totalScore - a.totalScore || a.student.fullName.localeCompare(b.student.fullName),
+    );
+
+  // Equal totals share a rank, and the next rank skips: 1, 2, 2, 4.
+  const rankings: ScoreRanking[] = [];
+  scored.forEach((row, index) => {
+    const previous = scored[index - 1];
+    const rank =
+      previous !== undefined && previous.totalScore === row.totalScore
+        ? (rankings[index - 1]?.rank ?? index + 1)
+        : index + 1;
+
+    rankings.push({ ...row, rank, isTied: false });
+  });
+
+  for (const ranking of rankings) {
+    ranking.isTied = rankings.filter((other) => other.rank === ranking.rank).length > 1;
+  }
+
+  return rankings;
+}
+
+export async function listOfferingSummary(
+  client: Client,
+  schoolYearId: Uuid,
+  quarterId?: Uuid,
+): Promise<OfferingSummaryRow[]> {
+  const classes = unwrap(
+    await client
+      .from('classes')
+      .select('id, name, categories!inner(name)')
+      .eq('school_year_id', schoolYearId)
+      .eq('is_archived', false),
+    'Loading classes',
+  );
+  if (classes.length === 0) return [];
+
+  let request = client
+    .from('class_sessions')
+    .select('class_id, offering_amount')
+    .in(
+      'class_id',
+      classes.map((row) => row.id),
+    )
+    .not('offering_amount', 'is', null);
+
+  if (quarterId !== undefined) request = request.eq('quarter_id', quarterId);
+
+  const sessions = unwrap(await request, 'Loading offerings');
+
+  return classes
+    .map<OfferingSummaryRow>((cls) => {
+      const rows = sessions.filter((row) => row.class_id === cls.id);
+      return {
+        className: cls.name,
+        categoryName: embedded<{ name: string }>(cls.categories).name,
+        sundays: rows.length,
+        total: rows.reduce((sum, row) => sum + Number(row.offering_amount ?? 0), 0),
+      };
+    })
+    .sort((a, b) => b.total - a.total);
+}
+
+/**
+ * Each quarter of a year with its headline figures.
+ *
+ * Read in a handful of whole-year queries and grouped in memory rather than one query per quarter:
+ * four quarters times four metrics would be sixteen round trips for a screen that shows one table.
+ */
+export async function listQuarterReport(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<QuarterReportRow[]> {
+  const quarters = unwrap(
+    await client.from('quarters').select('*').eq('school_year_id', schoolYearId).order('ordinal'),
+    'Loading the quarters',
+  );
+  if (quarters.length === 0) return [];
+
+  const upTo = today();
+
+  const [sessions, visitors, visitorMarks, enrolments, absences] = await Promise.all([
+    // Sundays actually reached, so a quarter still running is not judged on weeks it has not held.
+    unwrapAll(
+      client
+        .from('class_sessions')
+        .select('quarter_id, session_date, classes!inner(school_year_id)')
+        .eq('classes.school_year_id', schoolYearId)
+        .lte('session_date', upTo),
+      'Loading the Sundays',
+    ),
+    unwrapAll(
+      client
+        .from('visitors')
+        .select('id, first_seen_on, converted_student_id')
+        .eq('school_year_id', schoolYearId),
+      'Loading visitors',
+    ),
+    unwrapAll(
+      client
+        .from('visitor_attendance')
+        .select('visitor_id, attendance, class_sessions!inner(quarter_id, classes!inner(school_year_id))')
+        .eq('class_sessions.classes.school_year_id', schoolYearId)
+        .neq('attendance', 'absent'),
+      'Loading visitor attendance',
+    ),
+    unwrapAll(
+      client
+        .from('enrollments')
+        .select('student_id, started_on, ended_on')
+        .eq('school_year_id', schoolYearId),
+      'Loading enrolments',
+    ),
+    unwrapAll(
+      client
+        .from('register_entries')
+        .select('student_id, class_sessions!inner(quarter_id, classes!inner(school_year_id))')
+        .eq('class_sessions.classes.school_year_id', schoolYearId)
+        .eq('attendance', 'absent'),
+      'Loading absences',
+    ),
+  ]);
+
+  return quarters.map((quarter) => {
+    const q = toQuarter(quarter);
+    const inQuarter = (date: DateOnly): boolean => date >= q.startsOn && date <= q.endsOn;
+
+    // Counted once each, so a visitor who came four Sundays is one guest, not four.
+    const visitorIds = new Set(
+      visitorMarks
+        .filter((row) => quarterOf(row) === q.id)
+        .map((row) => (row as { visitor_id: string }).visitor_id),
+    );
+
+    const absenceCounts = new Map<string, number>();
+    for (const row of absences) {
+      if (quarterOf(row) !== q.id) continue;
+      const studentId = (row as { student_id: string }).student_id;
+      absenceCounts.set(studentId, (absenceCounts.get(studentId) ?? 0) + 1);
+    }
+
+    return {
+      quarter: q,
+      sundaysHeld: new Set(
+        sessions
+          .filter((row) => (row as { quarter_id: string }).quarter_id === q.id)
+          .map((row) => (row as { session_date: string }).session_date),
+      ).size,
+      visitorsPresent: visitorIds.size,
+      visitorsEnrolled: visitors.filter(
+        (row) =>
+          (row as { converted_student_id: string | null }).converted_student_id !== null &&
+          inQuarter((row as { first_seen_on: string }).first_seen_on),
+      ).length,
+      // Enrolled at any point in the quarter, whether or not they are still on a roster.
+      studentsEnrolled: new Set(
+        enrolments
+          .filter((row) => {
+            const started = (row as { started_on: string }).started_on;
+            const ended = (row as { ended_on: string | null }).ended_on;
+            return started <= q.endsOn && (ended === null || ended >= q.startsOn);
+          })
+          .map((row) => (row as { student_id: string }).student_id),
+      ).size,
+      studentsFrequentlyAbsent: [...absenceCounts.values()].filter(isFrequentlyAbsent).length,
+    };
+  });
+}
+
+/** The quarter a row's embedded session belongs to. */
+function quarterOf(row: unknown): string | null {
+  const session = (row as { class_sessions?: { quarter_id?: string } }).class_sessions;
+  return session?.quarter_id ?? null;
+}
+
+/** Unwraps a query whose embedded joins defeat the generated row types. */
+async function unwrapAll(query: PromiseLike<unknown>, context: string): Promise<unknown[]> {
+  const result = (await query) as { data: unknown[] | null; error: { message: string } | null };
+  if (result.error !== null) throw new Error(`${context}: ${result.error.message}`);
+  return result.data ?? [];
+}
+
+/** The students behind a quarter's absence figure, most absences first. */
+export async function listFrequentAbsences(
+  client: Client,
+  schoolYearId: Uuid,
+  quarterId?: Uuid,
+): Promise<FrequentAbsenceRow[]> {
+  let request = client
+    .from('register_entries')
+    .select(
+      'student_id, students!inner(*), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id))',
+    )
+    .eq('class_sessions.classes.school_year_id', schoolYearId)
+    .eq('attendance', 'absent');
+
+  if (quarterId !== undefined) request = request.eq('class_sessions.quarter_id', quarterId);
+
+  const rows = await unwrapAll(request, 'Loading absences');
+
+  const byStudent = new Map<string, { row: FrequentAbsenceRow; classId: string }>();
+
+  for (const raw of rows) {
+    const entry = raw as {
+      student_id: string;
+      students: Row<'students'>;
+      class_sessions: { class_id: string; classes: { name: string } };
+    };
+
+    const existing = byStudent.get(entry.student_id);
+    if (existing === undefined) {
+      byStudent.set(entry.student_id, {
+        classId: entry.class_sessions.class_id,
+        row: {
+          student: toStudent(entry.students),
+          className: entry.class_sessions.classes.name,
+          absences: 1,
+          sundaysHeld: 0,
+        },
+      });
+    } else {
+      existing.row.absences += 1;
+    }
+  }
+
+  const concerning = [...byStudent.values()].filter((entry) => isFrequentlyAbsent(entry.row.absences));
+  if (concerning.length === 0) return [];
+
+  // The denominator: Sundays each of these classes actually held, so "8 absences" can be read
+  // against how many chances there were.
+  const held = await unwrapAll(
+    client
+      .from('class_sessions')
+      .select('class_id, quarter_id, classes!inner(school_year_id)')
+      .eq('classes.school_year_id', schoolYearId)
+      .lte('session_date', today()),
+    'Loading the Sundays',
+  );
+
+  const heldByClass = new Map<string, number>();
+  for (const raw of held) {
+    const row = raw as { class_id: string; quarter_id: string };
+    if (quarterId !== undefined && row.quarter_id !== quarterId) continue;
+    heldByClass.set(row.class_id, (heldByClass.get(row.class_id) ?? 0) + 1);
+  }
+
+  return concerning
+    .map((entry) => ({ ...entry.row, sundaysHeld: heldByClass.get(entry.classId) ?? 0 }))
+    .sort((a, b) => b.absences - a.absences || a.student.fullName.localeCompare(b.student.fullName));
+}
+
+/**
+ * Prep and Sunday attendance for every workforce member.
+ *
+ * Both duties in one row because they answer the same question — is this person turning up — and
+ * reading them from two screens would make comparing them the reader's job.
+ */
+export async function listWorkforceReport(
+  client: Client,
+  schoolYearId: Uuid,
+  quarterId?: Uuid,
+): Promise<WorkforceReportRow[]> {
+  const profiles = unwrap(
+    await client
+      .from('profiles')
+      .select('*')
+      .eq('is_active', true)
+      .order('full_name'),
+    'Loading the workforce',
+  );
+  if (profiles.length === 0) return [];
+
+  const upTo = today();
+
+  let prepSessions = client
+    .from('prep_sessions')
+    .select('id, quarter_id')
+    .eq('school_year_id', schoolYearId)
+    .lte('session_date', upTo);
+  if (quarterId !== undefined) prepSessions = prepSessions.eq('quarter_id', quarterId);
+
+  let sundayMarks = client
+    .from('sunday_attendance')
+    .select('profile_id, status, quarter_id')
+    .eq('school_year_id', schoolYearId);
+  if (quarterId !== undefined) sundayMarks = sundayMarks.eq('quarter_id', quarterId);
+
+  const [preps, sundays, assignments] = await Promise.all([
+    unwrapAll(prepSessions, 'Loading the prep sessions'),
+    unwrapAll(sundayMarks, 'Loading Sunday attendance'),
+    unwrapAll(
+      client
+        .from('class_assignments')
+        .select('profile_id, classes!inner(name)')
+        .eq('school_year_id', schoolYearId),
+      'Loading class assignments',
+    ),
+  ]);
+
+  const prepIds = preps.map((row) => (row as { id: string }).id);
+
+  const prepMarks =
+    prepIds.length === 0
+      ? []
+      : await unwrapAll(
+          client
+            .from('prep_attendance')
+            .select('profile_id, status')
+            .in('prep_session_id', prepIds)
+            .neq('status', 'absent'),
+          'Loading prep attendance',
+        );
+
+  const prepByProfile = tally(prepMarks, 'profile_id');
+  const sundayAttended = tally(
+    sundays.filter((row) => (row as { status: string }).status !== 'absent'),
+    'profile_id',
+  );
+  const sundayRecorded = tally(sundays, 'profile_id');
+
+  const classByProfile = new Map(
+    assignments.map((raw) => {
+      const row = raw as { profile_id: string; classes: { name: string } };
+      return [row.profile_id, row.classes.name];
+    }),
+  );
+
+  return profiles.map((profile) => ({
+    profile: toProfile(profile),
+    className: classByProfile.get(profile.id) ?? null,
+    prepHeld: preps.length,
+    prepAttended: prepByProfile.get(profile.id) ?? 0,
+    // Sundays held is per person: attendance is only recorded for those on duty that week.
+    sundaysHeld: sundayRecorded.get(profile.id) ?? 0,
+    sundaysAttended: sundayAttended.get(profile.id) ?? 0,
+    isAlwaysRemote: profile.is_always_remote,
+  }));
+}
+
+function tally(rows: readonly unknown[], key: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const raw of rows) {
+    const id = (raw as Record<string, string>)[key];
+    if (id === undefined) continue;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}

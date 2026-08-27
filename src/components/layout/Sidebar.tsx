@@ -10,12 +10,11 @@ import {
   GraduationCap,
   LayoutDashboard,
   Mic,
-  ScrollText,
-  Ticket,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { APP_NAME, CHURCH_SHORT_NAME } from '@/lib/config/church';
 import { activeNavHref, groupNavItems, type NavIcon, type NavItem } from '@/lib/domain/navigation';
 import { cn } from '@/lib/utils/cn';
 
@@ -28,8 +27,6 @@ const ICONS: Record<NavIcon, typeof LayoutDashboard> = {
   prep: Mic,
   calendar: CalendarDays,
   reports: FileBarChart,
-  audit: ScrollText,
-  passes: Ticket,
   attendance: UserCheck,
 };
 
@@ -68,7 +65,8 @@ export function Sidebar({
         aria-label="Main navigation"
         className={cn(
           'fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-100 bg-white transition-transform',
-          'md:sticky md:top-0 md:h-dvh md:translate-x-0',
+          // Its own flex child at md+, so the nav list scrolls independently of the main pane.
+          'md:relative md:h-full md:shrink-0 md:translate-x-0',
           isOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
@@ -85,8 +83,10 @@ export function Sidebar({
               className="shrink-0"
             />
             <span className="min-w-0">
-              <span className="block text-sm font-bold leading-tight text-primary">
-                Sunday Bible School
+              <span className="block text-sm font-bold leading-tight text-primary">{APP_NAME}</span>
+              {/* The assembly, abbreviated: the full name cannot fit this column. */}
+              <span className="block truncate text-[11px] leading-tight text-slate-500">
+                {CHURCH_SHORT_NAME}
               </span>
               <span className="block truncate text-xs text-slate-500">
                 {schoolYearLabel} · {quarterLabel}

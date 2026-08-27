@@ -1,0 +1,284 @@
+import type {
+  Category,
+  ClassSession,
+  DateOnly,
+  Quarter,
+  SchoolYear,
+  Uuid,
+} from '@/lib/data/types';
+import type { ClassWithContext, RosterRow, ClassSummary, SessionUser } from '@/lib/data/repository';
+import {
+  toCategory,
+  toClass,
+  toClassAssignment,
+  toClassSession,
+  toEnrollment,
+  toProfile,
+  toQuarter,
+  toRegisterEntry,
+  toSchoolYear,
+  toStudent,
+} from '@/lib/supabase/mappers';
+import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
+import { sessionScore } from '@/lib/domain/scoring';
+
+/**
+ * Reads shared by most screens. Every query goes through RLS, so a workforce member's results are
+ * already scoped to their class without the query saying so.
+ */
+
+export async function getSessionUser(client: Client): Promise<SessionUser | null> {
+  const { data: auth } = await client.auth.getUser();
+  const authUserId: string | undefined = auth.user?.id;
+  if (authUserId === undefined) return null;
+
+  const profile = unwrapMaybe(
+    await client.from('profiles').select('*').eq('auth_user_id', authUserId).maybeSingle(),
+    'Loading your profile',
+  );
+  if (profile === null) return null;
+
+  const roles = unwrap(
+    await client.from('profile_roles').select('role').eq('profile_id', profile.id),
+    'Loading your roles',
+  );
+
+  // Assignment is scoped to the active year: a past year's class must not grant access now.
+  const assignment = unwrapMaybe(
+    await client
+      .from('class_assignments')
+      .select('*, school_years!inner(status)')
+      .eq('profile_id', profile.id)
+      .eq('school_years.status', 'active')
+      .maybeSingle(),
+    'Loading your class assignment',
+  );
+
+  return {
+    profile: toProfile(profile),
+    roles: roles.map((row) => row.role),
+    assignment: assignment === null ? null : toClassAssignment(assignment),
+  };
+}
+
+export async function getActiveSchoolYear(client: Client): Promise<SchoolYear | null> {
+  const row = unwrapMaybe(
+    await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
+    'Loading the active school year',
+  );
+
+  return row === null ? null : toSchoolYear(row);
+}
+
+export async function listSchoolYears(client: Client): Promise<SchoolYear[]> {
+  const rows = unwrap(
+    await client.from('school_years').select('*').order('starts_on', { ascending: false }),
+    'Loading school years',
+  );
+
+  return rows.map(toSchoolYear);
+}
+
+export async function listQuarters(client: Client, schoolYearId: Uuid): Promise<Quarter[]> {
+  const rows = unwrap(
+    await client
+      .from('quarters')
+      .select('*')
+      .eq('school_year_id', schoolYearId)
+      .order('ordinal'),
+    'Loading quarters',
+  );
+
+  return rows.map(toQuarter);
+}
+
+export async function getCurrentQuarter(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<Quarter | null> {
+  const quarters = await listQuarters(client, schoolYearId);
+  const match = quarters.find((quarter) => quarter.startsOn <= on && on <= quarter.endsOn);
+
+  // Before the year opens there is no current quarter; screens show a distinct state for that.
+  return match ?? null;
+}
+
+export async function listCategories(client: Client): Promise<Category[]> {
+  const rows = unwrap(
+    await client.from('categories').select('*').order('display_order'),
+    'Loading categories',
+  );
+
+  return rows.map(toCategory);
+}
+
+export async function listClasses(
+  client: Client,
+  schoolYearId: Uuid,
+  categoryId?: Uuid,
+): Promise<ClassWithContext[]> {
+  let query = client
+    .from('classes')
+    .select('*, categories!inner(*)')
+    .eq('school_year_id', schoolYearId)
+    .eq('is_archived', false)
+    .order('name');
+
+  if (categoryId !== undefined) query = query.eq('category_id', categoryId);
+
+  const rows = unwrap(await query, 'Loading classes');
+  const classIds = rows.map((row) => row.id);
+  if (classIds.length === 0) return [];
+
+  // Two extra queries rather than one per class: a category has a handful of classes, and this
+  // keeps the request count flat as the school grows.
+  const [assignments, enrolments] = await Promise.all([
+    client.from('class_assignments').select('*, profiles!inner(*)').in('class_id', classIds),
+    client.from('enrollments').select('class_id').in('class_id', classIds).is('ended_on', null),
+  ]);
+
+  const assignmentRows = unwrap(assignments, 'Loading class workforce');
+  const enrolmentRows = unwrap(enrolments, 'Counting enrolment');
+
+  return rows.map((row) => ({
+    class: toClass(row),
+    category: toCategory(embedded<Row<'categories'>>(row.categories)),
+    assignments: assignmentRows
+      .filter((entry) => entry.class_id === row.id)
+      .map((entry) => ({
+        assignment: toClassAssignment(embedded<Row<'class_assignments'>>(entry)),
+        profile: toProfile(embedded<Row<'profiles'>>(entry.profiles)),
+      })),
+    enrolledCount: enrolmentRows.filter((entry) => entry.class_id === row.id).length,
+  }));
+}
+
+export async function getClass(client: Client, classId: Uuid): Promise<ClassWithContext | null> {
+  const row = unwrapMaybe(
+    await client.from('classes').select('*, categories!inner(*)').eq('id', classId).maybeSingle(),
+    'Loading the class',
+  );
+  if (row === null) return null;
+
+  const [assignments, enrolments] = await Promise.all([
+    client.from('class_assignments').select('*, profiles!inner(*)').eq('class_id', classId),
+    client.from('enrollments').select('id').eq('class_id', classId).is('ended_on', null),
+  ]);
+
+  return {
+    class: toClass(row),
+    category: toCategory(embedded<Row<'categories'>>(row.categories)),
+    assignments: unwrap(assignments, 'Loading class workforce').map((entry) => ({
+      assignment: toClassAssignment(embedded<Row<'class_assignments'>>(entry)),
+      profile: toProfile(embedded<Row<'profiles'>>(entry.profiles)),
+    })),
+    enrolledCount: unwrap(enrolments, 'Counting enrolment').length,
+  };
+}
+
+export async function listQuarterSessions(
+  client: Client,
+  classId: Uuid,
+  quarterId: Uuid,
+): Promise<ClassSession[]> {
+  const rows = unwrap(
+    await client
+      .from('class_sessions')
+      .select('*')
+      .eq('class_id', classId)
+      .eq('quarter_id', quarterId)
+      .order('week_ordinal'),
+    'Loading the quarter calendar',
+  );
+
+  return rows.map(toClassSession);
+}
+
+export async function getClassSession(
+  client: Client,
+  classSessionId: Uuid,
+): Promise<ClassSession | null> {
+  const row = unwrapMaybe(
+    await client.from('class_sessions').select('*').eq('id', classSessionId).maybeSingle(),
+    'Loading the session',
+  );
+
+  return row === null ? null : toClassSession(row);
+}
+
+export async function getSessionForDate(
+  client: Client,
+  classId: Uuid,
+  on: DateOnly,
+): Promise<ClassSession | null> {
+  const row = unwrapMaybe(
+    await client
+      .from('class_sessions')
+      .select('*')
+      .eq('class_id', classId)
+      .eq('session_date', on)
+      .maybeSingle(),
+    'Loading that Sunday',
+  );
+
+  return row === null ? null : toClassSession(row);
+}
+
+export async function getRoster(client: Client, classSessionId: Uuid): Promise<RosterRow[]> {
+  const session = await getClassSession(client, classSessionId);
+  if (session === null) return [];
+
+  const [enrolments, entries] = await Promise.all([
+    client
+      .from('enrollments')
+      .select('*, students!inner(*)')
+      .eq('class_id', session.classId)
+      .is('ended_on', null),
+    client.from('register_entries').select('*').eq('class_session_id', classSessionId),
+  ]);
+
+  const entryRows = unwrap(entries, 'Loading the register');
+
+  return unwrap(enrolments, 'Loading the roster')
+    .map((row) => ({
+      student: toStudent(embedded<Row<'students'>>(row.students)),
+      enrollment: toEnrollment(embedded<Row<'enrollments'>>(row)),
+      entry:
+        entryRows
+          .filter((entry) => entry.student_id === row.student_id)
+          .map(toRegisterEntry)[0] ?? null,
+    }))
+    .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
+}
+
+export async function getClassSummary(
+  client: Client,
+  classSessionId: Uuid,
+): Promise<ClassSummary> {
+  const roster = await getRoster(client, classSessionId);
+  const session = await getClassSession(client, classSessionId);
+
+  const counts = { present: 0, late: 0, absent: 0 };
+  let scoreSum = 0;
+  let recorded = 0;
+
+  for (const row of roster) {
+    if (row.entry === null) continue;
+
+    counts[row.entry.attendance] += 1;
+    scoreSum += sessionScore({
+      attendance: row.entry.attendance,
+      participation: row.entry.participationScore,
+      classwork: row.entry.classworkScore,
+    });
+    recorded += 1;
+  }
+
+  return {
+    ...counts,
+    unrecorded: roster.length - recorded,
+    averageScore: recorded === 0 ? 0 : scoreSum / recorded,
+    offeringAmount: session?.offeringAmount ?? null,
+  };
+}

@@ -14,6 +14,7 @@ import {
   type MarkTarget,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import { TODAY } from '@/lib/domain/clock';
 import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
 import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
@@ -61,6 +62,15 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
 
   const pending = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
+  /**
+   * Names by id, for messages about a save that failed after the fact.
+   *
+   * Read through a ref rather than from `state` so the autosave callback below does not depend on
+   * it — depending on state would rebuild the callback on every keystroke and restart the debounce.
+   */
+  const nameById = useRef(new Map<string, string>());
+  const nameOf = useCallback((id: string): string | null => nameById.current.get(id) ?? null, []);
+
   const loadSession = useCallback(
     async (sessionId?: Uuid) => {
       setBusy(true);
@@ -89,6 +99,11 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           repository.listSessionVisitors(session.id),
         ]);
 
+        nameById.current = new Map([
+          ...roster.map((entry): [string, string] => [entry.student.id, entry.student.fullName]),
+          ...visitors.map((row): [string, string] => [row.visitor.id, row.visitor.fullName]),
+        ]);
+
         setState({
           quarter,
           sessions,
@@ -105,7 +120,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           })),
         });
       } catch (error) {
-        setLoadError(error instanceof Error ? error.message : 'Could not load the register');
+        setLoadError(loadFailureMessage(error, 'the register'));
       } finally {
         setBusy(false);
       }
@@ -170,7 +185,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
                   },
             );
           })
-          .catch(() => {
+          .catch((error: unknown) => {
             setState((current) =>
               current === null
                 ? current
@@ -183,12 +198,17 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
                     ),
                   },
             );
+
+            // Named so the workforce knows whose mark to check, rather than finding out next
+            // Sunday. The row badge marks which one; the toast says why it failed.
+            const name = nameOf(row.studentId);
+            notify('error', saveFailureMessage(error, name === null ? 'that entry' : `save ${name}`));
           });
       }, AUTOSAVE_DELAY_MS);
 
       pending.current.set(row.studentId, timer);
     },
-    [repository],
+    [repository, nameOf, notify],
   );
 
   const updateRow = useCallback(

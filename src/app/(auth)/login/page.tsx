@@ -1,8 +1,9 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import { AuthShell } from '@/components/layout/AuthShell';
 import { LoginForm } from './LoginForm';
 
-export const metadata = { title: 'Sign in — SBS' };
+export const metadata = { title: 'Sign in' };
 
 export default function LoginPage() {
   return (
@@ -18,7 +19,11 @@ export default function LoginPage() {
         </>
       }
     >
-      <LoginForm />
+      {/* The form reads `?next=`, which is only known per request, so the shell prerenders and the
+          form itself streams in. */}
+      <Suspense fallback={null}>
+        <LoginForm />
+      </Suspense>
     </AuthShell>
   );
 }

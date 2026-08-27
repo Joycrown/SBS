@@ -1,0 +1,418 @@
+import type { ClassAssignment, ClassPosition, Invitation, Profile, Uuid } from '@/lib/data/types';
+import type {
+  CreateWorkerInput,
+  InvitationRow,
+  WorkerDetail,
+  WorkerImportOutcome,
+  WorkforceRow,
+} from '@/lib/data/repository';
+import {
+  toClassAssignment,
+  toInvitation,
+  toPrepAttendance,
+  toPrepSession,
+  toProfile,
+  toSundayAttendance,
+} from '@/lib/supabase/mappers';
+import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
+import { byName, prepStanding, prepStandings, requireActiveYearId, today } from './shared';
+
+export const INVITATION_DAYS = 14;
+
+export async function listWorkforce(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>> {
+  const profiles = await workforceProfiles(client);
+  if (profiles.length === 0) return [];
+
+  const assignments = unwrap(
+    await client
+      .from('class_assignments')
+      .select('*')
+      .eq('school_year_id', schoolYearId)
+      .in(
+        'profile_id',
+        profiles.map((row) => row.id),
+      ),
+    'Loading class assignments',
+  );
+
+  return profiles.map((row) => {
+    const assignment = assignments.find((entry) => entry.profile_id === row.id);
+    return {
+      profile: toProfile(row),
+      assignment: assignment === undefined ? null : toClassAssignment(assignment),
+    };
+  });
+}
+
+async function workforceProfiles(client: Client): Promise<Array<Row<'profiles'>>> {
+  const rows = unwrap(
+    await client
+      .from('profiles')
+      .select('*, profile_roles!inner(role)')
+      .eq('profile_roles.role', 'workforce')
+      .order('full_name'),
+    'Loading the workforce',
+  );
+
+  return rows as Array<Row<'profiles'>>;
+}
+
+export async function getProfile(client: Client, profileId: Uuid): Promise<Profile | null> {
+  const row = unwrapMaybe(
+    await client.from('profiles').select('*').eq('id', profileId).maybeSingle(),
+    'Loading the profile',
+  );
+  return row === null ? null : toProfile(row);
+}
+
+export async function listWorkforceRows(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<WorkforceRow[]> {
+  const profiles = await workforceProfiles(client);
+  if (profiles.length === 0) return [];
+
+  const profileIds = profiles.map((row) => row.id);
+  const domain = profiles.map(toProfile);
+
+  const [assignments, prepSessions, sundays, held, standings] = await Promise.all([
+    client
+      .from('class_assignments')
+      .select('*, classes!inner(name)')
+      .eq('school_year_id', schoolYearId)
+      .in('profile_id', profileIds),
+    // Sessions to date, not the whole year: "3 of 40" would read as 37 missed Thursdays when 37
+    // of them have not happened yet.
+    client
+      .from('prep_sessions')
+      .select('id')
+      .eq('school_year_id', schoolYearId)
+      .lte('session_date', today()),
+    client
+      .from('sunday_attendance')
+      .select('profile_id, session_date, status')
+      .eq('school_year_id', schoolYearId),
+    client
+      .from('class_sessions')
+      .select('session_date, classes!inner(school_year_id)')
+      .eq('classes.school_year_id', schoolYearId)
+      .lte('session_date', today()),
+    prepStandings(client, domain, schoolYearId),
+  ]);
+
+  const assignmentRows = unwrap(assignments, 'Loading class assignments');
+  const prepSessionIds = unwrap(prepSessions, 'Loading prep sessions').map((row) => row.id);
+  const sundayRows = unwrap(sundays, 'Loading Sunday attendance');
+
+  const prepRecords =
+    prepSessionIds.length === 0
+      ? []
+      : unwrap(
+          await client
+            .from('prep_attendance')
+            .select('profile_id, status')
+            .in('prep_session_id', prepSessionIds)
+            .in('profile_id', profileIds),
+          'Loading prep attendance',
+        );
+
+  // Sundays the school has held, not Sundays someone happened to be marked on. Deriving this from
+  // the attendance rows makes the denominator shrink to zero whenever nothing has been recorded,
+  // and every worker then reads "0 of 0". De-duplicated because every class shares the calendar.
+  const sundayDates = new Set(
+    unwrap(held, 'Counting Sundays held').map((row) => row.session_date),
+  ).size;
+
+  return domain
+    .map<WorkforceRow>((profile) => {
+      const assignment = assignmentRows.find((row) => row.profile_id === profile.id);
+      const prep = prepRecords.filter((row) => row.profile_id === profile.id);
+      const sunday = sundayRows.filter((row) => row.profile_id === profile.id);
+
+      return {
+        profile,
+        assignment: assignment === undefined ? null : toClassAssignment(assignment),
+        className:
+          assignment === undefined
+            ? null
+            : embedded<{ name: string }>(assignment.classes).name,
+        standing:
+          standings.get(profile.id) ??
+          { profileId: profile.id, allowance: 0, used: 0, remaining: 0, isExempt: false },
+        prepAttendedCount: prep.filter((row) => row.status !== 'absent').length,
+        prepSessionCount: prepSessionIds.length,
+        sundayAttendedCount: sunday.filter((row) => row.status !== 'absent').length,
+        sundaySessionCount: sundayDates,
+      };
+    })
+    .sort((a, b) => byName(a.profile, b.profile));
+}
+
+export async function getWorkerDetail(
+  client: Client,
+  profileId: Uuid,
+  schoolYearId: Uuid,
+): Promise<WorkerDetail | null> {
+  const profile = unwrapMaybe(
+    await client.from('profiles').select('*').eq('id', profileId).maybeSingle(),
+    'Loading the profile',
+  );
+  if (profile === null) return null;
+
+  const [assignments, prepSessions, sundays, sundaysSoFar] = await Promise.all([
+    client
+      .from('class_assignments')
+      .select('*, classes!inner(name), school_years!inner(label)')
+      .eq('profile_id', profileId),
+    // Only Thursdays that have happened. A year has 56, and counting attendance against all of
+    // them would report someone as having missed sessions that have not taken place.
+    client
+      .from('prep_sessions')
+      .select('*')
+      .eq('school_year_id', schoolYearId)
+      .lte('session_date', today())
+      .order('session_date', { ascending: false }),
+    client
+      .from('sunday_attendance')
+      .select('*')
+      .eq('profile_id', profileId)
+      .order('session_date', { ascending: false }),
+    // Distinct Sundays the school has held to date. Every class shares the same calendar, so the
+    // dates repeat across classes and have to be de-duplicated.
+    client
+      .from('class_sessions')
+      .select('session_date, classes!inner(school_year_id)')
+      .eq('classes.school_year_id', schoolYearId)
+      .lte('session_date', today()),
+  ]);
+
+  const assignmentRows = unwrap(assignments, 'Loading class assignments');
+  const prepSessionRows = unwrap(prepSessions, 'Loading prep sessions');
+  const sundaysHeld = new Set(
+    unwrap(sundaysSoFar, 'Counting Sundays held').map((row) => row.session_date),
+  ).size;
+
+  const prepRecords =
+    prepSessionRows.length === 0
+      ? []
+      : unwrap(
+          await client
+            .from('prep_attendance')
+            .select('*')
+            .eq('profile_id', profileId)
+            .in(
+              'prep_session_id',
+              prepSessionRows.map((row) => row.id),
+            ),
+          'Loading prep attendance',
+        );
+
+  const current = assignmentRows.find((row) => row.school_year_id === schoolYearId);
+  const domain = toProfile(profile);
+
+  return {
+    profile: domain,
+    className: current === undefined ? null : embedded<{ name: string }>(current.classes).name,
+    position: current?.position ?? null,
+    standing: await prepStanding(client, domain, schoolYearId),
+    prep: prepSessionRows.map((session) => {
+      const record = prepRecords.find((row) => row.prep_session_id === session.id);
+      return {
+        session: toPrepSession(session),
+        record: record === undefined ? null : toPrepAttendance(record),
+      };
+    }),
+    sundays: unwrap(sundays, 'Loading Sunday attendance').map(toSundayAttendance),
+    sundaysHeld,
+    assignmentHistory: assignmentRows.map((row) => ({
+      assignment: toClassAssignment(embedded<Row<'class_assignments'>>(row)),
+      className: embedded<{ name: string }>(row.classes).name,
+      yearLabel: embedded<{ label: string }>(row.school_years).label,
+    })),
+  };
+}
+
+export async function setAlwaysRemote(
+  client: Client,
+  profileId: Uuid,
+  isAlwaysRemote: boolean,
+): Promise<Profile> {
+  // Existing attendance is untouched: the flag changes eligibility, not history.
+  const row = unwrap(
+    await client
+      .from('profiles')
+      .update({ is_always_remote: isAlwaysRemote })
+      .eq('id', profileId)
+      .select('*')
+      .single(),
+    'Saving the remote setting',
+  );
+
+  return toProfile(row);
+}
+
+export async function assignToClass(
+  client: Client,
+  profileId: Uuid,
+  classId: Uuid,
+  position: ClassPosition,
+): Promise<ClassAssignment> {
+  const schoolYearId = await requireActiveYearId(client);
+
+  const row = unwrap(
+    await client
+      .from('class_assignments')
+      .insert({
+        profile_id: profileId,
+        class_id: classId,
+        school_year_id: schoolYearId,
+        position,
+      })
+      .select('*')
+      .single(),
+    'Assigning to the class',
+  );
+
+  return toClassAssignment(row);
+}
+
+/**
+ * All-or-nothing: a phone or email already in use rejects the whole file. Phone is the login and
+ * the invitation goes to the email, so both must be unique.
+ *
+ * Checked before inserting rather than left to the unique constraints, so the caller learns every
+ * clash at once and can name them, instead of getting one database error per attempt.
+ */
+export async function importWorkers(
+  client: Client,
+  rows: readonly CreateWorkerInput[],
+): Promise<WorkerImportOutcome> {
+  const empty = { created: [], duplicatePhones: [], duplicateEmails: [] };
+  if (rows.length === 0) return empty;
+
+  const phones = rows.map((row) => row.phone);
+  // Compared lowercase: the database treats addresses case-sensitively, but two workers differing
+  // only in capitalisation are the same person as far as an invitation is concerned.
+  const emails = rows.map((row) => row.email.toLowerCase());
+
+  const [phoneRows, emailRows] = await Promise.all([
+    client.from('profiles').select('phone').in('phone', phones),
+    client.from('profiles').select('email'),
+  ]);
+
+  const takenPhones = unwrap(phoneRows, 'Checking phone numbers').map((row) => row.phone);
+  const takenEmails = new Set(
+    unwrap(emailRows, 'Checking email addresses').map((row) => row.email.toLowerCase()),
+  );
+
+  const duplicatePhones = [
+    ...new Set([
+      ...takenPhones,
+      ...phones.filter((phone, index) => phones.indexOf(phone) !== index),
+    ]),
+  ];
+  const duplicateEmails = [
+    ...new Set([
+      ...emails.filter((email) => takenEmails.has(email)),
+      ...emails.filter((email, index) => emails.indexOf(email) !== index),
+    ]),
+  ];
+
+  if (duplicatePhones.length > 0 || duplicateEmails.length > 0) {
+    return { created: [], duplicatePhones, duplicateEmails };
+  }
+
+  const created = unwrap(
+    await client
+      .from('profiles')
+      .insert(
+        rows.map((row) => ({
+          full_name: row.fullName,
+          phone: row.phone,
+          email: row.email,
+          gender: row.gender ?? null,
+          is_always_remote: row.isAlwaysRemote ?? false,
+        })),
+      )
+      .select('*'),
+    'Adding the workforce',
+  );
+
+  const expiresAt = new Date(Date.now() + INVITATION_DAYS * 86_400_000).toISOString();
+
+  await Promise.all([
+    client.from('profile_roles').insert(
+      created.map((row) => ({ profile_id: row.id, role: 'workforce' as const })),
+    ),
+    client.from('invitations').insert(
+      created.map((row) => ({
+        profile_id: row.id,
+        token_hash: invitationToken(row.id),
+        expires_at: expiresAt,
+      })),
+    ),
+  ]);
+
+  return { created: created.map(toProfile), duplicatePhones: [], duplicateEmails: [] };
+}
+
+/**
+ * A claim token derived from the profile id and a random suffix. Only the hash is stored, so the
+ * link cannot be reconstructed from the database.
+ */
+function invitationToken(profileId: Uuid): string {
+  const random = crypto.getRandomValues(new Uint8Array(16));
+  const suffix = Array.from(random, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${profileId}:${suffix}`;
+}
+
+export async function listInvitations(client: Client): Promise<InvitationRow[]> {
+  const rows = unwrap(
+    await client.from('invitations').select('*, profiles!inner(*)'),
+    'Loading invitations',
+  );
+
+  // Outstanding invitations first: those are the ones needing action.
+  const rank = { pending: 0, expired: 1, revoked: 2, claimed: 3 } as const;
+
+  return rows
+    .map<InvitationRow>((row) => ({
+      invitation: toInvitation(embedded<Row<'invitations'>>(row)),
+      profile: toProfile(embedded<Row<'profiles'>>(row.profiles)),
+    }))
+    .sort(
+      (a, b) =>
+        rank[a.invitation.status] - rank[b.invitation.status] ||
+        byName(a.profile, b.profile),
+    );
+}
+
+export async function resendInvitation(
+  client: Client,
+  invitationId: Uuid,
+): Promise<Invitation> {
+  const existing = unwrapMaybe(
+    await client.from('invitations').select('status').eq('id', invitationId).maybeSingle(),
+    'Loading the invitation',
+  );
+  if (existing === null) throw new Error('That invitation could not be found.');
+  if (existing.status === 'claimed') throw new Error('That account has already been claimed.');
+
+  const row = unwrap(
+    await client
+      .from('invitations')
+      .update({
+        status: 'pending',
+        expires_at: new Date(Date.now() + INVITATION_DAYS * 86_400_000).toISOString(),
+      })
+      .eq('id', invitationId)
+      .select('*')
+      .single(),
+    'Resending the invitation',
+  );
+
+  return toInvitation(row);
+}

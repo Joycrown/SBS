@@ -14,6 +14,7 @@ import {
   type TabItem,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { ClassWithContext } from '@/lib/data/repository';
 import type { Category } from '@/lib/data/types';
 
@@ -42,7 +43,7 @@ export function ClassesScreen() {
       setCategories(categoryRows);
       setClasses(classRows);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load classes');
+      setLoadError(loadFailureMessage(error, 'classes'));
     } finally {
       setBusy(false);
     }
@@ -136,7 +137,7 @@ export function ClassesScreen() {
                 ) : null}
 
                 <Link
-                  href={`/admin/students?classId=${entry.class.id}` as '/admin/students'}
+                  href={`/admin/classes/${entry.class.id}` as `/admin/classes/${string}`}
                   className="-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary-subtle"
                 >
                   <Users aria-hidden className="h-4 w-4" />

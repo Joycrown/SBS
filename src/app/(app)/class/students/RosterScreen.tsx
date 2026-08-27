@@ -1,15 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ChevronRight, GraduationCap, UserPlus, UserRoundPlus } from 'lucide-react';
 import {
-  AlertTriangle,
-  GraduationCap,
-  History,
-  UserMinus,
-  UserPlus,
-  UserRoundPlus,
-} from 'lucide-react';
-import {
+  Avatar,
   Badge,
   Button,
   Card,
@@ -17,14 +11,19 @@ import {
   EmptyState,
   Field,
   Modal,
-  SearchInput,
   Select,
   Skeleton,
+  Tabs,
   useToast,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { ClassWithContext, RosterChange, VisitorRecord } from '@/lib/data/repository';
+import { loadFailureMessage } from '@/lib/utils/errorMessage';
+import type { ClassWithContext, VisitorRecord } from '@/lib/data/repository';
 import type { EnrollmentEndReason, Student, Uuid } from '@/lib/data/types';
+import { cn } from '@/lib/utils/cn';
+import { NewStudentModal } from './NewStudentModal';
+import { StudentProfileCard } from './StudentProfileCard';
+import { VisitorProfileCard } from './VisitorProfileCard';
 
 const REMOVAL_REASONS: ReadonlyArray<{ value: EnrollmentEndReason; label: string }> = [
   { value: 'moved_category', label: 'Moved to another category' },
@@ -32,35 +31,48 @@ const REMOVAL_REASONS: ReadonlyArray<{ value: EnrollmentEndReason; label: string
   { value: 'removed', label: 'Removed by the class workforce' },
 ];
 
+type Tab = 'students' | 'visitors';
+
 interface LoadedState {
   context: ClassWithContext;
   roster: Student[];
   attendedByStudent: Map<string, number>;
   visitors: VisitorRecord[];
-  changes: RosterChange[];
 }
 
-export function RosterScreen({ classId }: { classId: Uuid }) {
+export function RosterScreen({
+  classId,
+  canEditRegister = false,
+}: {
+  classId: Uuid;
+  /**
+   * Super Admin surfaces link each student on to their full profile, the only place a closed
+   * Sunday's register entry can be corrected. Class workforce have no route there.
+   */
+  canEditRegister?: boolean;
+}) {
   const repository = useMemo(() => getRepository(), []);
   const { notify } = useToast();
 
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isBusy, setBusy] = useState(true);
+  const [tab, setTab] = useState<Tab>('students');
+  const [selectedId, setSelectedId] = useState<Uuid | null>(null);
   const [removing, setRemoving] = useState<Student | null>(null);
   const [isAdding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
-    setBusy(true);
     setLoadError(null);
 
     try {
+      const year = await repository.getActiveSchoolYear();
+      if (year === null) throw new Error('No active school year');
+
       const context = await repository.getClass(classId);
       if (context === null) throw new Error('Class not found');
 
-      const [students, changes, visitors] = await Promise.all([
+      const [students, visitors] = await Promise.all([
         repository.listStudents({ classId }),
-        repository.listRosterChanges(classId),
         repository.listClassVisitors(classId),
       ]);
 
@@ -76,27 +88,15 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
         roster: students.rows,
         attendedByStudent: new Map(totals),
         visitors: visitors.filter((record) => record.visitor.convertedStudentId === null),
-        changes,
       });
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load the roster');
-    } finally {
-      setBusy(false);
+      setLoadError(loadFailureMessage(error, 'the roster'));
     }
   }, [classId, repository]);
 
   useEffect(() => {
     void load();
   }, [load]);
-
-  if (isBusy && state === null) {
-    return (
-      <div className="space-y-3">
-        <Skeleton className="h-20 w-full" />
-        <Skeleton className="h-64 w-full" />
-      </div>
-    );
-  }
 
   if (loadError !== null) {
     return (
@@ -111,8 +111,18 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
     );
   }
 
-  if (state === null) return null;
+  if (state === null) {
+    return (
+      <div className="space-y-3">
+        <Skeleton className="h-20 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
 
+  const selected = state.roster.find((student) => student.id === selectedId) ?? null;
+  const selectedVisitor =
+    state.visitors.find((record) => record.visitor.id === selectedId) ?? null;
   const atCapacity = state.roster.length >= state.context.class.capacity;
 
   return (
@@ -141,86 +151,180 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
         ) : null}
       </Card>
 
-      <Card>
-        <CardHeader title="Students" subtitle={`${state.roster.length} enrolled`} />
-        {state.roster.length === 0 ? (
-          <EmptyState
-            icon={<GraduationCap className="h-5 w-5" />}
-            title="No students enrolled"
-            description="Add students from this category to build the roster."
-          />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {state.roster.map((student) => (
-              <li key={student.id} className="flex items-center justify-between gap-3 px-4 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {student.fullName}
-                  </p>
-                  <p className="truncate text-xs text-slate-400">
-                    {student.studentCode} · {state.attendedByStudent.get(student.id) ?? 0}{' '}
-                    {(state.attendedByStudent.get(student.id) ?? 0) === 1 ? 'Sunday' : 'Sundays'}{' '}
-                    attended
-                  </p>
-                </div>
-                <Button
-                  variant="danger"
-                  onClick={() => setRemoving(student)}
-                  aria-label={`Remove ${student.fullName}`}
-                >
-                  <UserMinus aria-hidden className="h-4 w-4" />
-                  Remove
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card>
-        <CardHeader
-          title="Visitors"
-          subtitle={
-            state.visitors.length === 0
-              ? 'None recorded this year'
-              : `${state.visitors.length} not yet enrolled`
-          }
+      <Card className="px-2">
+        <Tabs
+          label="Roster view"
+          items={[
+            { value: 'students', label: 'Students', count: state.roster.length },
+            { value: 'visitors', label: 'Visitors', count: state.visitors.length },
+          ]}
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setSelectedId(null);
+          }}
         />
-        {state.visitors.length === 0 ? (
-          <EmptyState
-            icon={<UserRoundPlus className="h-5 w-5" />}
-            title="No visitors yet"
-            description="Capture a guest from the register so their visits are tracked."
-          />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {state.visitors.map((record) => (
-              <li
-                key={record.visitor.id}
-                className="flex items-center justify-between gap-3 px-4 py-3"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-slate-900">
-                    {record.visitor.fullName}
-                  </p>
-                  <p className="truncate text-xs text-slate-400">
-                    {record.visitor.phone ?? 'No phone'} · {record.attendedCount} of{' '}
-                    {record.sessionsMarked} {record.sessionsMarked === 1 ? 'Sunday' : 'Sundays'}{' '}
-                    attended
-                  </p>
-                </div>
-                <Badge tone={record.isConvertible ? 'primary' : 'neutral'}>
-                  {record.isConvertible
-                    ? 'Ready to enrol'
-                    : `${record.attendedCount} ${record.attendedCount === 1 ? 'visit' : 'visits'}`}
-                </Badge>
-              </li>
-            ))}
-          </ul>
-        )}
       </Card>
 
-      <RosterHistory changes={state.changes} />
+      {tab === 'students' ? (
+        <>
+          {selected === null ? null : (
+            <StudentProfileCard
+              student={selected}
+              categoryCode={state.context.category.code}
+              attendedCount={state.attendedByStudent.get(selected.id) ?? 0}
+              onSave={async (input) => {
+                await repository.updateStudent(selected.id, input);
+                notify('success', 'Student details updated');
+                await load();
+              }}
+              onRemove={() => setRemoving(selected)}
+              {...(canEditRegister ? { fullProfileHref: `/admin/students/${selected.id}` } : {})}
+            />
+          )}
+
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Students"
+              subtitle={
+                canEditRegister
+                  ? 'Select a student to edit details, or open their full profile to correct any Sunday'
+                  : 'Select a student to view their profile'
+              }
+            />
+            {state.roster.length === 0 ? (
+              <EmptyState
+                icon={<GraduationCap className="h-5 w-5" />}
+                title="No students enrolled"
+                description="Add a student to build the roster."
+              />
+            ) : (
+              <ul>
+                {state.roster.map((student) => {
+                  const attended = state.attendedByStudent.get(student.id) ?? 0;
+                  const isSelected = student.id === selectedId;
+
+                  return (
+                    <li key={student.id} className="border-b border-slate-100 last:border-b-0">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(isSelected ? null : student.id)}
+                        aria-expanded={isSelected}
+                        className={`flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40 ${
+                          isSelected ? 'bg-primary-subtle' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <Avatar fullName={student.fullName} size="sm" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-slate-900">
+                            {student.fullName}
+                          </span>
+                          <span className="block truncate text-xs text-slate-400">
+                            {student.studentCode} · {attended}{' '}
+                            {attended === 1 ? 'Sunday' : 'Sundays'} attended
+                          </span>
+                        </span>
+                        <ChevronRight
+                          aria-hidden
+                          className={`h-4 w-4 shrink-0 transition-transform ${
+                            isSelected ? 'rotate-90 text-primary' : 'text-slate-300'
+                          }`}
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        </>
+      ) : null}
+
+      {tab === 'visitors' ? (
+        <>
+          {selectedVisitor === null ? null : (
+            <VisitorProfileCard
+              record={selectedVisitor}
+              onSave={async (input) => {
+                await repository.updateVisitor(selectedVisitor.visitor.id, input);
+                notify('success', 'Visitor details updated');
+                await load();
+              }}
+              onConvert={async () => {
+                await repository.convertVisitorToStudent(selectedVisitor.visitor.id, classId);
+                notify('success', `${selectedVisitor.visitor.fullName} is now enrolled`);
+                setSelectedId(null);
+                setTab('students');
+                await load();
+              }}
+            />
+          )}
+
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Visitors"
+              subtitle={
+                state.visitors.length === 0
+                  ? 'None recorded this year'
+                  : 'Select a visitor to view their profile'
+              }
+            />
+            {state.visitors.length === 0 ? (
+              <EmptyState
+                icon={<UserRoundPlus className="h-5 w-5" />}
+                title="No visitors yet"
+                description="Capture a guest from the register so their visits are tracked."
+              />
+            ) : (
+              <ul>
+                {state.visitors.map((record) => {
+                  const isSelected = record.visitor.id === selectedId;
+
+                  return (
+                    <li
+                      key={record.visitor.id}
+                      className="border-b border-slate-100 last:border-b-0"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedId(isSelected ? null : record.visitor.id)}
+                        aria-expanded={isSelected}
+                        className={cn(
+                          'flex w-full items-center gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40',
+                          isSelected ? 'bg-primary-subtle' : 'hover:bg-slate-50',
+                        )}
+                      >
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-warning-subtle text-amber-600">
+                          <UserRoundPlus aria-hidden className="h-4 w-4" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-slate-900">
+                            {record.visitor.fullName}
+                          </span>
+                          <span className="block truncate text-xs text-slate-400">
+                            {record.visitor.phone ?? 'No phone'} · {record.attendedCount} of{' '}
+                            {record.sessionsMarked}{' '}
+                            {record.sessionsMarked === 1 ? 'Sunday' : 'Sundays'} attended
+                          </span>
+                        </span>
+                        {record.isConvertible ? <Badge tone="primary">Ready</Badge> : null}
+                        <ChevronRight
+                          aria-hidden
+                          className={cn(
+                            'h-4 w-4 shrink-0 transition-transform',
+                            isSelected ? 'rotate-90 text-primary' : 'text-slate-300',
+                          )}
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        </>
+      ) : null}
+
 
       <RemoveStudentModal
         student={removing}
@@ -229,48 +333,23 @@ export function RosterScreen({ classId }: { classId: Uuid }) {
           await repository.removeFromClass(student.id, classId, reason);
           notify('success', `${student.fullName} removed. Past records are preserved.`);
           setRemoving(null);
+          setSelectedId(null);
           await load();
         }}
       />
 
-      <AddStudentModal
+      <NewStudentModal
         isOpen={isAdding}
-        categoryId={state.context.category.id}
-        classId={classId}
+        categoryCode={state.context.category.code}
+        className={state.context.class.name}
         onClose={() => setAdding(false)}
-        onAdded={async (student) => {
-          notify('success', `${student.fullName} added to ${state.context.class.name}`);
-          setAdding(false);
+        onCreate={async (input) => {
+          const student = await repository.createStudent(input, classId);
+          notify('success', `${student.fullName} enrolled as ${student.studentCode}`);
           await load();
         }}
       />
     </div>
-  );
-}
-
-function RosterHistory({ changes }: { changes: readonly RosterChange[] }) {
-  if (changes.length === 0) return null;
-
-  return (
-    <Card>
-      <CardHeader title="Roster history" subtitle="Additions and removals this year" />
-      <ul className="divide-y divide-slate-100">
-        {changes.slice(0, 12).map((change) => (
-          <li key={change.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <History aria-hidden className="h-4 w-4 shrink-0 text-slate-300" />
-              <div className="min-w-0">
-                <p className="truncate text-sm text-slate-700">{change.student.fullName}</p>
-                <p className="text-xs text-slate-400">{change.occurredOn}</p>
-              </div>
-            </div>
-            <Badge tone={change.action === 'added' ? 'success' : 'danger'}>
-              {change.action === 'added' ? 'Added' : 'Removed'}
-            </Badge>
-          </li>
-        ))}
-      </ul>
-    </Card>
   );
 }
 
@@ -330,99 +409,6 @@ function RemoveStudentModal({
             ))}
           </Select>
         </Field>
-      </div>
-    </Modal>
-  );
-}
-
-function AddStudentModal({
-  isOpen,
-  categoryId,
-  classId,
-  onClose,
-  onAdded,
-}: {
-  isOpen: boolean;
-  categoryId: Uuid;
-  classId: Uuid;
-  onClose: () => void;
-  onAdded: (student: Student) => Promise<void>;
-}) {
-  const repository = useMemo(() => getRepository(), []);
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState<Student[]>([]);
-  const [isSearching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [addingId, setAddingId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    let cancelled = false;
-    setSearching(true);
-
-    // Category-scoped: a student can never be pulled in from another category.
-    void repository
-      .listStudents({ categoryId, search, limit: 25 })
-      .then((page) => {
-        if (cancelled) return;
-        setResults(page.rows.filter((student) => student.id !== undefined));
-      })
-      .catch(() => {
-        if (!cancelled) setError('Could not search students');
-      })
-      .finally(() => {
-        if (!cancelled) setSearching(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, categoryId, search, repository]);
-
-  return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Add student" description="Same category only">
-      <div className="space-y-3">
-        <SearchInput value={search} onChange={setSearch} placeholder="Search by name or code" />
-
-        {error !== null ? <p className="text-sm text-danger">{error}</p> : null}
-
-        {isSearching && results.length === 0 ? (
-          <Skeleton className="h-24 w-full" />
-        ) : results.length === 0 ? (
-          <EmptyState title="No students found" description="Try a different name or code." />
-        ) : (
-          <ul className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-100">
-            {results.map((student) => (
-              <li key={student.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                <div className="min-w-0">
-                  <p className="truncate text-sm text-slate-900">{student.fullName}</p>
-                  <p className="truncate text-xs text-slate-400">{student.studentCode}</p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  isLoading={addingId === student.id}
-                  onClick={() => {
-                    setAddingId(student.id);
-                    setError(null);
-                    void repository
-                      .enrollStudent(student.id, classId)
-                      .then(() => onAdded(student))
-                      .catch((cause: unknown) =>
-                        setError(
-                          cause instanceof Error ? cause.message : 'Could not add that student',
-                        ),
-                      )
-                      .finally(() => setAddingId(null));
-                  }}
-                >
-                  Add
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
       </div>
     </Modal>
   );

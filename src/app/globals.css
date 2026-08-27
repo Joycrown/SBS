@@ -10,6 +10,16 @@
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
   }
+
+  /*
+   * Stops the document scrolling behind a screen that already fills the viewport and scrolls its
+   * own pane — otherwise the window shows a second scrollbar beside the real one, scrolling
+   * nothing. Applied by the shell rather than to body outright, because the sign-in, welcome and
+   * not-found pages are `min-h-dvh` and do need the document to scroll on a short window.
+   */
+  body:has([data-viewport-locked]) {
+    @apply overflow-hidden;
+  }
 }
 
 @layer components {

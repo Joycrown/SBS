@@ -1,8 +1,10 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { BookOpenCheck, Mic, Users } from 'lucide-react';
+import { APP_NAME, CHURCH_NAME, SCHOOL_NAME } from '@/lib/config/church';
 
-export const metadata = { title: 'Sunday Bible School — Gospel Faith Mission International' };
+// absolute: the landing page names itself in full rather than being framed by the title template.
+export const metadata = { title: { absolute: `${APP_NAME} — ${CHURCH_NAME}` } };
 
 const HIGHLIGHTS = [
   { icon: Users, label: 'Class registers', detail: 'Attendance, scores and offering' },
@@ -19,15 +21,16 @@ export default function WelcomePage() {
         <div className="w-full max-w-sm text-center">
           <Image
             src="/images/GofamintLogo.png"
-            alt="Gospel Faith Mission International"
+            alt={CHURCH_NAME}
             width={88}
             height={88}
             className="mx-auto"
             priority
           />
 
-          <h1 className="mt-5 text-2xl font-bold text-primary">Sunday Bible School</h1>
-          <p className="mt-1.5 text-sm text-slate-500">Gospel Faith Mission International</p>
+          {/* The school, not the software: this heading sits directly above the church's name. */}
+          <h1 className="mt-5 text-2xl font-bold text-primary">{SCHOOL_NAME}</h1>
+          <p className="mt-1.5 text-balance text-sm text-slate-500">{CHURCH_NAME}</p>
 
           <ul className="mt-8 space-y-2.5 text-left">
             {HIGHLIGHTS.map((item) => (

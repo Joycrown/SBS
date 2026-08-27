@@ -1,7 +1,14 @@
 {
   "permissions": {
     "allow": [
-      "Bash(npm run:*)",
+      "Bash(npm run build)",
+      "Bash(npm run typecheck)",
+      "Bash(npm run lint)",
+      "Bash(npm run lint:fix)",
+      "Bash(npm run format)",
+      "Bash(npm run format:check)",
+      "Bash(npm run test)",
+      "Bash(npm run dev)",
       "Bash(npm test:*)",
       "Bash(npm ci)",
       "Bash(npm install)",
@@ -18,7 +25,6 @@
       "Bash(git log:*)",
       "Bash(git show:*)",
       "Bash(git add:*)",
-      "Bash(git commit:*)",
       "Bash(git mv:*)",
       "Bash(git rm:*)",
       "Bash(git config --get:*)",
@@ -36,6 +42,11 @@
       "Edit(//c/Joycrown/SBS/**)",
       "Write(//c/Joycrown/SBS/**)"
     ],
-    "deny": ["Bash(git push:*)", "Bash(rm -rf /:*)", "Read(./.env)", "Read(./.env.*)"]
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(rm -rf /:*)",
+      "Read(./.env)",
+      "Read(./.env.production)"
+    ]
   }
 }

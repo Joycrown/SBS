@@ -5,17 +5,15 @@ import Link from 'next/link';
 import { CalendarCheck, Ticket, UserCheck } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { WorkerPrepStanding } from '@/lib/data/repository';
-import type { PrepAttendance, PrepSession } from '@/lib/data/types';
-
-interface LoadedState {
-  standing: WorkerPrepStanding;
-  prep: Array<{ session: PrepSession; record: PrepAttendance | null }>;
-}
+import { loadFailureMessage } from '@/lib/utils/errorMessage';
+import type { WorkerDetail } from '@/lib/data/repository';
+import { formatDate } from '@/lib/domain/calendar';
+import { ATTENDANCE_LABEL } from '@/lib/domain/labels';
+import { describePrepRecord } from '@/lib/domain/prep';
 
 export function MyAttendance() {
   const repository = useMemo(() => getRepository(), []);
-  const [state, setState] = useState<LoadedState | null>(null);
+  const [state, setState] = useState<WorkerDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -29,24 +27,12 @@ export function MyAttendance() {
       if (year === null) throw new Error('No active school year');
       if (session === null) throw new Error('Not signed in');
 
-      const [standing, sessions] = await Promise.all([
-        repository.getPrepStanding(session.profile.id, year.id),
-        repository.listPrepSessions(year.id),
-      ]);
+      const detail = await repository.getWorkerDetail(session.profile.id, year.id);
+      if (detail === null) throw new Error('No workforce record found');
 
-      const prep = await Promise.all(
-        sessions.map(async (prepSession) => {
-          const records = await repository.listPrepAttendance(prepSession.id);
-          return {
-            session: prepSession,
-            record: records.find((record) => record.profileId === session.profile.id) ?? null,
-          };
-        }),
-      );
-
-      setState({ standing, prep });
+      setState(detail);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load your attendance');
+      setLoadError(loadFailureMessage(error, 'your attendance'));
     }
   }, [repository]);
 
@@ -76,7 +62,12 @@ export function MyAttendance() {
     );
   }
 
-  const attended = state.prep.filter((entry) => entry.record?.status !== 'absent').length;
+  // A session with no record is not one you attended. `record?.status !== 'absent'` counts it as
+  // attended, because `undefined !== 'absent'`.
+  const attended = state.prep.filter(
+    (entry) => entry.record !== null && entry.record.status !== 'absent',
+  ).length;
+  const sundaysAttended = state.sundays.filter((record) => record.status !== 'absent').length;
 
   return (
     <div className="space-y-3">
@@ -124,8 +115,14 @@ export function MyAttendance() {
       <Card>
         <CardHeader
           title="Thursday prep class"
-          subtitle={`${attended} of ${state.prep.length} sessions attended`}
+          subtitle={
+            state.prep.length === 0
+              ? 'No Thursdays have been held yet'
+              : `${attended} of ${state.prep.length} so far this year`
+          }
         />
+        {/* Every Thursday to date, including any left unmarked: an absent record and a missing one
+            mean different things, and seeing a gap is how a worker spots one to query. */}
         <ul className="divide-y divide-slate-100">
           {state.prep.map((entry) => (
             <li
@@ -135,8 +132,10 @@ export function MyAttendance() {
               <div className="flex min-w-0 items-center gap-2.5">
                 <CalendarCheck aria-hidden className="h-4 w-4 shrink-0 text-slate-300" />
                 <div className="min-w-0">
-                  <p className="text-sm text-slate-900">{entry.session.sessionDate}</p>
-                  <p className="text-xs text-slate-400">{describe(entry)}</p>
+                  <p className="text-sm text-slate-900">{formatDate(entry.session.sessionDate)}</p>
+                  <p className="text-xs text-slate-400">
+                    {describePrepRecord(entry.session, entry.record)}
+                  </p>
                 </div>
               </div>
               <Badge
@@ -148,32 +147,39 @@ export function MyAttendance() {
                       : 'success'
                 }
               >
-                {entry.record === null ? 'Not marked' : entry.record.status}
+                {entry.record === null ? 'Not marked' : ATTENDANCE_LABEL[entry.record.status]}
               </Badge>
             </li>
           ))}
         </ul>
       </Card>
+
+      <Card>
+        <CardHeader
+          title="Sunday teaching day"
+          subtitle={`${sundaysAttended} of ${state.sundays.length} Sundays attended`}
+        />
+        {state.sundays.length === 0 ? (
+          <EmptyState
+            title="No Sundays recorded yet"
+            description="Your teaching-day attendance appears here once the Super Admin marks it."
+          />
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {state.sundays.map((record) => (
+              <li key={record.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <CalendarCheck aria-hidden className="h-4 w-4 shrink-0 text-slate-300" />
+                  <p className="text-sm text-slate-900">{record.sessionDate}</p>
+                </div>
+                <Badge tone={record.status === 'absent' ? 'danger' : 'success'}>
+                  {record.status}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
     </div>
   );
-}
-
-/** Every absence states its cause, so a worker never sees an unexplained mark. */
-function describe(entry: { session: PrepSession; record: PrepAttendance | null }): string {
-  const { session, record } = entry;
-  if (record === null) return 'No record for this session';
-
-  if (record.status === 'absent') {
-    if (record.source === 'auto_absent') return 'Automatic absence — no free Thursdays left';
-    if (record.minutesPresent > 0) {
-      return `Absent — only ${record.minutesPresent} minutes online, 20 required`;
-    }
-    return 'Marked absent on site';
-  }
-
-  if (session.mode === 'combined') return 'Whole class online — no pass used';
-  if (record.source === 'self_checkin') return 'Online check-in as an always-remote worker';
-  if (record.freeThursdayUsed) return `Online with a free Thursday · ${record.minutesPresent} min`;
-  if (record.source === 'webhook') return `Online · ${record.minutesPresent} min`;
-  return 'Attended in person';
 }

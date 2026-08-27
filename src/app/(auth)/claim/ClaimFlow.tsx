@@ -4,34 +4,52 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import { Button, Field, Input, PasswordInput, PasswordRules } from '@/components/ui';
-import {
-  formatPhone,
-  isValidPassword,
-  isValidPhone,
-  normalisePhone,
-} from '@/lib/domain/credentials';
+import { formatPhone, isValidPassword, isValidPhone } from '@/lib/domain/credentials';
 
-/** The invited record behind the demo token. Real lookup arrives with the backend. */
-const INVITED = {
-  phone: '08030000002',
-  fullName: 'Grace Adeyemi',
-  email: 'grace.adeyemi@sbs.example',
-  className: 'Adults A',
-  position: 'Teacher',
-};
+interface Invited {
+  fullName: string;
+  phone: string;
+  email: string;
+  className: string | null;
+  position: string | null;
+}
 
 type Step = 'verify' | 'confirm' | 'password' | 'done';
 
 export function ClaimFlow() {
   const [step, setStep] = useState<Step>('verify');
+  const [invited, setInvited] = useState<Invited | null>(null);
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setSubmitting] = useState(false);
 
+  async function verify(): Promise<void> {
+    try {
+      const response = await fetch(`/api/auth/claim?phone=${encodeURIComponent(phone)}`);
+      const body = (await response.json().catch(() => null)) as (Invited & { error?: string }) | null;
+
+      if (!response.ok || body === null) {
+        // Says nothing about who was invited, only that this number is not among them.
+        setError(body?.error ?? 'We could not find an invitation for that phone number.');
+        setSubmitting(false);
+        return;
+      }
+
+      setInvited(body);
+      setError(null);
+      setSubmitting(false);
+      setStep('confirm');
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+      setSubmitting(false);
+    }
+  }
+
   function handleVerify(event: React.FormEvent): void {
     event.preventDefault();
+    if (isSubmitting) return;
 
     if (phone.trim() === '') {
       setError('Enter your phone number');
@@ -41,14 +59,34 @@ export function ClaimFlow() {
       setError('Enter an 11-digit Nigerian phone number');
       return;
     }
-    if (normalisePhone(phone) !== INVITED.phone) {
-      // Reveals nothing about the invited record on a mismatch.
-      setError('That phone number does not match this invitation');
-      return;
-    }
 
     setError(null);
-    setStep('confirm');
+    setSubmitting(true);
+    void verify();
+  }
+
+  async function createAccount(): Promise<void> {
+    try {
+      const response = await fetch('/api/auth/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone, password }),
+      });
+
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+
+      if (!response.ok) {
+        setError(body?.error ?? 'We could not create your account.');
+        setSubmitting(false);
+        return;
+      }
+
+      setSubmitting(false);
+      setStep('done');
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
+      setSubmitting(false);
+    }
   }
 
   function handlePassword(event: React.FormEvent): void {
@@ -66,10 +104,7 @@ export function ClaimFlow() {
 
     setError(null);
     setSubmitting(true);
-    setTimeout(() => {
-      setSubmitting(false);
-      setStep('done');
-    }, 600);
+    void createAccount();
   }
 
   if (step === 'verify') {
@@ -88,7 +123,7 @@ export function ClaimFlow() {
             name="phone"
             inputMode="tel"
             autoComplete="tel"
-            placeholder="0803 000 0002"
+            placeholder="0803 000 0000"
             value={phone}
             onChange={(event) => {
               setPhone(formatPhone(event.target.value));
@@ -97,26 +132,29 @@ export function ClaimFlow() {
           />
         </Field>
 
-        <Button type="submit" fullWidth>
-          Continue
+        <Button type="submit" fullWidth isLoading={isSubmitting}>
+          {isSubmitting ? 'Checking' : 'Continue'}
         </Button>
-
-        <p className="text-center text-xs text-slate-400">Demo invitation: 0803 000 0002</p>
       </form>
     );
   }
 
-  if (step === 'confirm') {
+  if (step === 'confirm' && invited !== null) {
     return (
       <div className="space-y-4">
         <p className="text-sm text-slate-500">Is this you?</p>
 
         <dl className="divide-y divide-slate-100 rounded-xl border border-slate-100">
           {[
-            ['Name', INVITED.fullName],
-            ['Phone', formatPhone(INVITED.phone)],
-            ['Email', INVITED.email],
-            ['Class', `${INVITED.className} · ${INVITED.position}`],
+            ['Name', invited.fullName],
+            ['Phone', formatPhone(invited.phone)],
+            ['Email', invited.email],
+            [
+              'Class',
+              invited.className === null
+                ? 'Not assigned yet'
+                : `${invited.className}${invited.position === null ? '' : ` · ${invited.position}`}`,
+            ],
           ].map(([label, value]) => (
             <div key={label} className="flex items-baseline justify-between gap-3 px-3.5 py-2.5">
               <dt className="text-xs text-slate-500">{label}</dt>
@@ -184,7 +222,7 @@ export function ClaimFlow() {
       </div>
       <p className="mt-3 text-sm font-semibold text-slate-900">Account ready</p>
       <p className="mt-1 text-sm text-slate-500">
-        Sign in with {formatPhone(INVITED.phone)} and your new password.
+        Sign in with {formatPhone(invited?.phone ?? phone)} and your new password.
       </p>
       <Link
         href="/login"

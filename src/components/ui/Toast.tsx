@@ -18,7 +18,18 @@ interface ToastContextValue {
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
-const DISMISS_AFTER_MS = 4000;
+/**
+ * Errors stay longer than confirmations: a success only reassures, while an error has to be read and
+ * understood before it is worth dismissing.
+ */
+const DISMISS_AFTER_MS: Record<ToastTone, number> = {
+  success: 4000,
+  info: 4000,
+  error: 9000,
+};
+
+/** More than this on screen and the newest is pushed out of view, so the oldest goes instead. */
+const MAX_VISIBLE = 3;
 
 const TONE_STYLE: Record<ToastTone, { icon: React.ReactNode; className: string }> = {
   success: {
@@ -51,8 +62,19 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const notify = useCallback(
     (tone: ToastTone, message: string) => {
       const id = Date.now() + Math.floor(Math.random() * 1000);
-      setToasts((current) => [...current, { id, tone, message }]);
-      setTimeout(() => dismiss(id), DISMISS_AFTER_MS);
+
+      setToasts((current) => {
+        // A register saving several rows can fail the same way for each. Repeating one message
+        // three times says nothing more than saying it once.
+        const duplicate = current.find(
+          (toast) => toast.message === message && toast.tone === tone,
+        );
+        if (duplicate !== undefined) return current;
+
+        return [...current, { id, tone, message }].slice(-MAX_VISIBLE);
+      });
+
+      setTimeout(() => dismiss(id), DISMISS_AFTER_MS[tone]);
     },
     [dismiss],
   );
@@ -62,14 +84,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div
-        role="status"
-        aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4"
-      >
+      {/* Not a live region itself: each toast declares its own urgency, so an error interrupts a
+          screen reader while a confirmation waits for a pause. */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[60] flex flex-col items-center gap-2 px-4">
         {toasts.map((toast) => (
           <div
             key={toast.id}
+            role={toast.tone === 'error' ? 'alert' : 'status'}
+            aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
             className={cn(
               'pointer-events-auto flex w-full max-w-sm items-start gap-2.5 rounded-xl border bg-white px-4 py-3 shadow-raised animate-fade-in',
               TONE_STYLE[toast.tone].className,

@@ -1,5 +1,5 @@
 # Product Requirements Document
-## SBS Digital Platform — Gospel Faith Mission International
+## SBS Digital Platform — The Gospel Faith Mission International, Pace Setters Assembly, Akure
 
 **Status:** Draft for cofounder review
 **Last updated:** August 10, 2026

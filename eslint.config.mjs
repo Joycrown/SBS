@@ -25,6 +25,11 @@ const eslintConfig = [
     },
   },
   {
+    // Operator scripts report to the terminal, which is their whole purpose.
+    files: ['scripts/**/*.mjs'],
+    rules: { 'no-console': 'off' },
+  },
+  {
     ignores: ['.next/**', 'node_modules/**', 'next-env.d.ts'],
   },
 ];

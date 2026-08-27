@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import { CHURCH_NAME, SCHOOL_NAME } from '@/lib/config/church';
 
 export interface AuthShellProps {
   title: string;
@@ -17,7 +18,7 @@ export function AuthShell({ title, description, footer, children }: AuthShellPro
           <div className="mb-6 text-center">
             <Image
               src="/images/GofamintLogo.png"
-              alt="Gospel Faith Mission International"
+              alt={CHURCH_NAME}
               width={64}
               height={64}
               className="mx-auto"
@@ -35,8 +36,8 @@ export function AuthShell({ title, description, footer, children }: AuthShellPro
             <div className="mt-4 text-center text-sm text-slate-500">{footer}</div>
           )}
 
-          <p className="mt-6 text-center text-xs text-slate-400">
-            Sunday Bible School · Gospel Faith Mission International
+          <p className="mt-6 text-balance text-center text-xs text-slate-400">
+            {SCHOOL_NAME} · {CHURCH_NAME}
           </p>
         </div>
       </div>

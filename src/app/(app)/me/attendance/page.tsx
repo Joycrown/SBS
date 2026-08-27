@@ -1,7 +1,7 @@
 import { AppShell } from '@/components/layout';
 import { MyAttendance } from '../MyAttendance';
 
-export const metadata = { title: 'My attendance — SBS' };
+export const metadata = { title: 'My attendance' };
 
 export default function MyAttendancePage() {
   return (

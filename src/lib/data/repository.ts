@@ -11,6 +11,7 @@ import type {
   Enrollment,
   EnrollmentEndReason,
   Gender,
+  Invitation,
   PassRequest,
   PrepAttendance,
   PrepSession,
@@ -92,28 +93,6 @@ export interface QuarterClassSummary {
   currentSessionRecorded: number;
 }
 
-export interface ImportCandidate {
-  fullName: string;
-  gender: Gender;
-  categoryCode: CategoryCode;
-  className: string;
-  dobDay: number | null;
-  dobMonth: number | null;
-  dobYear: number | null;
-  phone: string | null;
-  email: string | null;
-  address: string | null;
-  occupation: string | null;
-  guardianName: string | null;
-  guardianPhone: string | null;
-}
-
-export interface ImportOutcome {
-  created: Student[];
-  /** Rows whose class could not be resolved; nothing is written when this is non-empty. */
-  unresolvedClasses: string[];
-}
-
 export interface StudentDetail {
   student: Student;
   category: Category | null;
@@ -121,6 +100,49 @@ export interface StudentDetail {
   enrollments: Array<{ enrollment: Enrollment; className: string }>;
   quarterTotals: Array<{ quarter: Quarter; totals: StudentScoreTotals }>;
   originVisitor: Visitor | null;
+}
+
+/** Fields the class workforce may correct. Scores and the student code are never included. */
+export interface UpdateStudentInput {
+  fullName?: string;
+  gender?: Gender;
+  dobDay?: number | null;
+  dobMonth?: number | null;
+  dobYear?: number | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  occupation?: string | null;
+  guardianName?: string | null;
+  guardianPhone?: string | null;
+}
+
+/** Visitor details the class workforce may correct before enrolment. */
+export interface UpdateVisitorInput {
+  fullName?: string;
+  gender?: Gender | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  heardFrom?: string | null;
+  invitedBy?: string | null;
+}
+
+/**
+ * One Sunday of a class's own record. `present` folds late into present: punctuality stays on the
+ * register and in scores, but the history reads as attended or not.
+ */
+export interface ClassSessionSummary {
+  session: ClassSession;
+  present: number;
+  absent: number;
+  visitors: number;
+  averageScore: number;
+  /**
+   * Students enrolled on that Sunday who were never marked. Counted against the roster as it stood
+   * on the day, so joining or leaving the class later never changes a past Sunday's standing.
+   */
+  unmarked: number;
 }
 
 /** One Sunday of a student's register history, editable by Super Admin from the profile. */
@@ -136,6 +158,171 @@ export interface RosterChange {
   action: 'added' | 'removed';
   reason: EnrollmentEndReason | null;
   occurredOn: DateOnly;
+}
+
+/** A workforce member with everything the roster shows in one row. */
+export interface WorkforceRow {
+  profile: Profile;
+  assignment: ClassAssignment | null;
+  className: string | null;
+  standing: WorkerPrepStanding;
+  prepAttendedCount: number;
+  prepSessionCount: number;
+  sundayAttendedCount: number;
+  sundaySessionCount: number;
+}
+
+export interface WorkerDetail {
+  profile: Profile;
+  className: string | null;
+  position: ClassPosition | null;
+  standing: WorkerPrepStanding;
+  /** Thursdays held to date, each with this worker's record if one exists. */
+  prep: Array<{ session: PrepSession; record: PrepAttendance | null }>;
+  sundays: SundayAttendance[];
+  /**
+   * Sundays the school has held so far this year, which is the denominator for teaching attendance.
+   * `sundays` alone only says what was recorded for this person, not what they could have attended.
+   */
+  sundaysHeld: number;
+  assignmentHistory: Array<{ assignment: ClassAssignment; className: string; yearLabel: string }>;
+}
+
+export interface CreateWorkerInput {
+  fullName: string;
+  phone: string;
+  email: string;
+  gender?: Gender | null;
+  isAlwaysRemote?: boolean;
+}
+
+export interface WorkerImportOutcome {
+  created: Profile[];
+  /** Phone numbers already in use; nothing is written when this is non-empty. */
+  duplicatePhones: string[];
+  /** Email addresses already in use. Also blocking: the invitation is sent to it. */
+  duplicateEmails: string[];
+}
+
+/** What the worker's own prep screen needs to decide whether they can attend online. */
+export interface PrepRoomAccess {
+  session: PrepSession;
+  standing: WorkerPrepStanding;
+  request: PassRequest | null;
+  attendance: PrepAttendance | null;
+  /** True when this worker may enter the audio room for this session. */
+  canJoin: boolean;
+}
+
+/** Everything the Super Admin dashboard shows, gathered in one call. */
+export interface AdminOverview {
+  year: SchoolYear;
+  quarter: Quarter | null;
+  weekOrdinal: number | null;
+  totalWeeks: number;
+  registersDue: number;
+  registersComplete: number;
+  outstandingClasses: Array<{ classId: Uuid; className: string; unmarked: number }>;
+  enrolmentByCategory: Array<{ category: Category; students: number }>;
+  offeringThisWeek: number;
+  offeringThisQuarter: number;
+  prepLastSession: { session: PrepSession; present: number; absent: number } | null;
+  pendingPassRequests: number;
+  visitorsAwaitingConversion: number;
+}
+
+/** A student ready to be dealt into next year's classes. */
+export interface ReshuffleCandidateRow {
+  studentId: Uuid;
+  fullName: string;
+  gender: Gender;
+  attendedCount: number;
+  previousClassId: Uuid | null;
+  previousClassName: string | null;
+}
+
+/*
+ * No AuditRow or AuditQuery: the log has no screen for now. Database triggers still record every
+ * score change (0004_audit_triggers.sql), so the trail is intact and only the reader was removed.
+ */
+
+/** A class register laid out as a grid: students down, Sundays across. */
+export interface RegisterGrid {
+  sessions: ClassSession[];
+  rows: Array<{
+    student: Student;
+    entries: Array<{ sessionId: Uuid; entry: RegisterEntry | null }>;
+    total: number;
+    recorded: number;
+  }>;
+  sessionTotals: Array<{ sessionId: Uuid; present: number; absent: number; average: number }>;
+}
+
+/** A student ranked within their class or category, for prize decisions. */
+export interface ScoreRanking {
+  rank: number;
+  student: Student;
+  className: string;
+  sessionsRecorded: number;
+  totalScore: number;
+  averageScore: number;
+  /** True when this student shares a rank with another, so ties are shown as ties. */
+  isTied: boolean;
+}
+
+export interface OfferingSummaryRow {
+  className: string;
+  categoryName: string;
+  sundays: number;
+  total: number;
+}
+
+/** One quarter of a year at a glance, for the year-by-year report. */
+export interface QuarterReportRow {
+  quarter: Quarter;
+  sundaysHeld: number;
+  /**
+   * People who visited during the quarter, counted once each however many Sundays they came, so
+   * this reads as "we had 14 guests" rather than as footfall.
+   */
+  visitorsPresent: number;
+  /** Visitors who became students during the quarter. */
+  visitorsEnrolled: number;
+  /** Students enrolled at any point in the quarter, whether or not they are still on a roster. */
+  studentsEnrolled: number;
+  /**
+   * Students with more than `ABSENCE_CONCERN_THRESHOLD` recorded absences. An unmarked Sunday is
+   * the class's omission rather than the student's absence, so it is not counted against them.
+   */
+  studentsFrequentlyAbsent: number;
+}
+
+/** A student who missed enough Sundays in one quarter to be worth following up. */
+export interface FrequentAbsenceRow {
+  student: Student;
+  className: string;
+  absences: number;
+  /** Sundays their class held while they were enrolled, so the count has a denominator. */
+  sundaysHeld: number;
+}
+
+/** One workforce member's attendance across both duties, for the workforce report. */
+export interface WorkforceReportRow {
+  profile: Profile;
+  className: string | null;
+  /** Thursday preparatory class. */
+  prepHeld: number;
+  prepAttended: number;
+  /** Sunday teaching. */
+  sundaysHeld: number;
+  sundaysAttended: number;
+  /** True when exempt from the free-Thursday allowance, whose prep figures read differently. */
+  isAlwaysRemote: boolean;
+}
+
+export interface InvitationRow {
+  invitation: Invitation;
+  profile: Profile;
 }
 
 export interface WorkerPrepStanding {
@@ -202,11 +389,71 @@ export interface SessionUser {
   assignment: ClassAssignment | null;
 }
 
+export interface CreateSchoolYearInput {
+  label: string;
+  /** First Sunday of the year; the whole calendar is generated from it. */
+  firstSunday: DateOnly;
+  /** Lessons in each quarter, in order. Each adds a closing revision Sunday on top. */
+  lessonCounts: readonly (12 | 13)[];
+  freeThursdayAllowance: number;
+  weeklyGrantAllowance: number;
+}
+
+export interface QuarterUsage {
+  quarter: Quarter;
+  /** Distinct Sundays in this quarter carrying a register entry or an offering. */
+  recordedSessions: number;
+}
+
+export interface CommitReshuffleInput {
+  schoolYearId: Uuid;
+  categoryId: Uuid;
+  /** Where each student lands. Classes are created if the plan needs more than the year has. */
+  placements: ReadonlyArray<{ studentId: Uuid; className: string }>;
+}
+
 export interface Repository {
   getSessionUser(): Promise<SessionUser | null>;
 
   getActiveSchoolYear(): Promise<SchoolYear | null>;
   listSchoolYears(): Promise<SchoolYear[]>;
+  getAdminOverview(today: DateOnly): Promise<AdminOverview | null>;
+  updateYearAllowances(
+    schoolYearId: Uuid,
+    freeThursdayAllowance: number,
+    weeklyGrantAllowance: number,
+  ): Promise<SchoolYear>;
+  /** Creates the next year as a draft, with its quarters and the Sunday and Thursday calendar. */
+  createSchoolYear(input: CreateSchoolYearInput): Promise<SchoolYear>;
+  /** Quarters with the recorded-Sunday count that decides whether each may still be reshaped. */
+  listQuarterUsage(schoolYearId: Uuid): Promise<QuarterUsage[]>;
+  /**
+   * Changes how many lessons each quarter holds and rewrites the calendar from there.
+   *
+   * Refused for any quarter whose Sundays already carry marks or an offering: moving those would
+   * leave records on a date the class no longer meets.
+   */
+  setQuarterLessonCounts(
+    schoolYearId: Uuid,
+    counts: ReadonlyArray<{ quarterId: Uuid; lessonCount: 12 | 13 }>,
+  ): Promise<{ movedQuarters: number; sundaysRebuilt: number }>;
+  /** Renames the year. The label is a display name, so it carries no other consequence. */
+  renameSchoolYear(schoolYearId: Uuid, label: string): Promise<SchoolYear>;
+  /** Closes the active year and activates the draft, ending every open enrolment. */
+  activateSchoolYear(schoolYearId: Uuid): Promise<SchoolYear>;
+  listReshuffleCandidates(categoryId: Uuid, schoolYearId: Uuid): Promise<ReshuffleCandidateRow[]>;
+  /** Ends each student's current enrolment and opens the one the plan assigns them. */
+  commitReshuffle(input: CommitReshuffleInput): Promise<{ moved: number }>;
+
+  getRegisterGrid(classId: Uuid, quarterId: Uuid, today: DateOnly): Promise<RegisterGrid>;
+  listScoreRankings(scope: { classId?: Uuid; categoryId?: Uuid }, quarterId?: Uuid): Promise<ScoreRanking[]>;
+  listOfferingSummary(schoolYearId: Uuid, quarterId?: Uuid): Promise<OfferingSummaryRow[]>;
+  /** Every quarter of a year with its visitor, enrolment and absence figures. */
+  listQuarterReport(schoolYearId: Uuid): Promise<QuarterReportRow[]>;
+  /** The students behind a quarter's absence figure, so the number can be acted on. */
+  listFrequentAbsences(schoolYearId: Uuid, quarterId?: Uuid): Promise<FrequentAbsenceRow[]>;
+  /** Prep and Sunday attendance per workforce member, for the whole year or one quarter. */
+  listWorkforceReport(schoolYearId: Uuid, quarterId?: Uuid): Promise<WorkforceReportRow[]>;
   listQuarters(schoolYearId: Uuid): Promise<Quarter[]>;
   getCurrentQuarter(schoolYearId: Uuid, on: DateOnly): Promise<Quarter | null>;
 
@@ -226,6 +473,7 @@ export interface Repository {
   /** Visitors on this session's register, whether or not they have been marked yet. */
   listSessionVisitors(classSessionId: Uuid): Promise<VisitorRosterRow[]>;
   addVisitor(input: CreateVisitorInput): Promise<Visitor>;
+  updateVisitor(visitorId: Uuid, input: UpdateVisitorInput): Promise<Visitor>;
   saveVisitorAttendance(input: SaveVisitorAttendanceInput): Promise<VisitorAttendance>;
   convertVisitorToStudent(visitorId: Uuid, classId: Uuid): Promise<Student>;
   /** Every visitor for a class this year, with how many Sundays they have attended. */
@@ -243,17 +491,26 @@ export interface Repository {
   getStudent(studentId: Uuid): Promise<Student | null>;
   getStudentDetail(studentId: Uuid): Promise<StudentDetail | null>;
   listStudentSessions(studentId: Uuid, today: DateOnly): Promise<StudentSessionEntry[]>;
-  /** All-or-nothing: resolves every class first and writes nothing if any is unknown. */
-  importStudents(rows: readonly ImportCandidate[]): Promise<ImportOutcome>;
-  listExistingForDuplicateCheck(): Promise<
-    Array<{
-      fullName: string;
-      categoryCode: CategoryCode;
-      dobDay: number | null;
-      dobMonth: number | null;
-    }>
-  >;
   createStudent(input: CreateStudentInput, classId: Uuid): Promise<Student>;
+  updateStudent(studentId: Uuid, input: UpdateStudentInput): Promise<Student>;
+  /**
+   * Marks a student inactive and ends any open enrolment, keeping every register and score. This is
+   * the right answer for someone who has left: their marks still count toward past prizes.
+   */
+  archiveStudent(studentId: Uuid, isActive: boolean): Promise<Student>;
+  /**
+   * Erases a student and everything referencing them. Refused when any register entry exists, so a
+   * mis-entry can be tidied away but a real student's marks can never be destroyed by a misclick.
+   */
+  deleteStudent(studentId: Uuid): Promise<void>;
+  /** How many register entries a student has, which decides whether deleting is offered at all. */
+  countStudentRecords(studentId: Uuid): Promise<number>;
+  /** Recorded Sundays only, most recent first: no future weeks and no untouched registers. */
+  listClassSessionSummaries(
+    classId: Uuid,
+    quarterId: Uuid,
+    today: DateOnly,
+  ): Promise<ClassSessionSummary[]>;
   listEnrollments(studentId: Uuid): Promise<Enrollment[]>;
   enrollStudent(studentId: Uuid, classId: Uuid): Promise<Enrollment>;
   endEnrollment(enrollmentId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
@@ -264,9 +521,23 @@ export interface Repository {
   ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>>;
   getProfile(profileId: Uuid): Promise<Profile | null>;
   assignToClass(profileId: Uuid, classId: Uuid, position: ClassPosition): Promise<ClassAssignment>;
+  listWorkforceRows(schoolYearId: Uuid): Promise<WorkforceRow[]>;
+  getWorkerDetail(profileId: Uuid, schoolYearId: Uuid): Promise<WorkerDetail | null>;
+  setAlwaysRemote(profileId: Uuid, isAlwaysRemote: boolean): Promise<Profile>;
+  /** All-or-nothing: a phone already in use rejects the whole file, since phone is the login. */
+  importWorkers(rows: readonly CreateWorkerInput[]): Promise<WorkerImportOutcome>;
+  listInvitations(): Promise<InvitationRow[]>;
+  resendInvitation(invitationId: Uuid): Promise<Invitation>;
 
   listPrepSessions(schoolYearId: Uuid): Promise<PrepSession[]>;
   getPrepSession(prepSessionId: Uuid): Promise<PrepSession | null>;
+  /**
+   * Opens the session so the workforce can see the class is under way. Super Admin only, enforced
+   * by the write policy on `prep_sessions`.
+   */
+  startPrepSession(prepSessionId: Uuid): Promise<PrepSession>;
+  /** Closes it. Attendance already recorded is untouched — this only changes what the room shows. */
+  endPrepSession(prepSessionId: Uuid): Promise<PrepSession>;
   listPrepAttendance(prepSessionId: Uuid): Promise<PrepAttendance[]>;
   markPrepAttendance(
     prepSessionId: Uuid,
@@ -276,8 +547,17 @@ export interface Repository {
   getPrepStanding(profileId: Uuid, schoolYearId: Uuid): Promise<WorkerPrepStanding>;
 
   listPassRequests(prepSessionId: Uuid): Promise<PassRequest[]>;
-  requestFreeThursday(prepSessionId: Uuid, profileId: Uuid): Promise<PassRequest>;
+  getNextPrepSession(schoolYearId: Uuid, today: DateOnly): Promise<PrepSession | null>;
+  getPrepRoomAccess(profileId: Uuid, prepSessionId: Uuid): Promise<PrepRoomAccess | null>;
+  /** Takes one of the worker's own online Thursdays. Needs no approval. */
+  claimOnlineThursday(prepSessionId: Uuid, profileId: Uuid): Promise<PassRequest>;
+  /** Gives back an unspent claim, so a worker who changes their mind is not charged for it. */
+  releaseOnlineThursday(prepSessionId: Uuid, profileId: Uuid): Promise<void>;
+  /** Opens a Thursday for someone who has used all of their own. Capped per administrator. */
   grantExtraPass(prepSessionId: Uuid, profileId: Uuid, grantedBy: Uuid): Promise<PassRequest>;
+  /** Grants issued for this session by one administrator, against their own weekly cap. */
+  countAdminGrants(prepSessionId: Uuid, grantedBy: Uuid): Promise<number>;
+  /** Every grant for this session, whoever issued it, for the admin's overview. */
   countWeeklyGrants(prepSessionId: Uuid): Promise<number>;
 
   listSundayAttendance(schoolYearId: Uuid, on: DateOnly): Promise<SundayAttendance[]>;

@@ -38,7 +38,9 @@ workforce as well as Super Admin.
 - A class has 2 teachers + 1 secretary. Position is a label; write permissions are identical.
 - One person is assigned to at most one class per school year.
 - Class-level assignment is scoped to a single school year.
-- Only Super Admin may edit historical records, without time limit.
+- Class workforce may record a Sunday from that day until the next one arrives, a seven-day window
+  counted from the session date. After that it is read-only for them.
+- Super Admin may edit any record at any time, from the student profile.
 
 ## Sessions
 
@@ -77,24 +79,42 @@ action; the link to the originating visitor record is preserved.
 | Whole-class online | No balance is touched                                  |
 
 - Minimum 20 minutes cumulative presence to be marked present.
-- Workers request a pass in-app; cutoff Wednesday 23:59 Africa/Lagos. The pass is consumed on
-  request and is not refunded if they fail to attend.
-- Super Admin may grant extra passes to at most 2 workers per week. A grant is an extra pass,
-  never a refund.
+- **Attending online is not a request.** Every workforce member owns 5 online Thursdays for the year
+  and takes one whenever they need it, with no approval and no deadline — the allowance is theirs, so
+  there is nothing to grant. Taking one late simply means their minutes start when they join.
+- A worker may give an unspent one back before attending, so a change of plan does not cost them.
+  Once attendance is recorded it is spent, whether or not they met the 20 minutes.
+- Once a worker's 5 are gone, only a Super Admin can open another Thursday for them. **The cap is 2
+  per administrator per Thursday**, not 2 school-wide: an administrator's limit does not shrink
+  because a colleague has already used theirs. Enforced by a trigger, since counting sibling rows is
+  beyond a check constraint.
+- Grants close at **15:00 Africa/Lagos on the day of the session**. After that the link is no use and
+  the worker is marked absent regardless, so issuing one would be misleading. Judged in Lagos, not
+  the administrator's timezone.
+- A grant never refunds one of the worker's own, and is only offered for someone who has run out.
 - Weekly tokenised join links are emailed only to always-remote workers and those who consumed a
   pass. An in-app join button, gated by the same server-side eligibility check, is the primary
   entry point so email failure cannot block attendance.
 
 ## CSV import
 
-- Super Admin only; bulk across categories.
-- All-or-nothing, preceded by a pre-flight validation report.
-- Insert-only for v1.
-- Duplicate detection is a soft warning on `full_name + category + date of birth`, surfaced for
-  human adjudication rather than auto-rejected.
+CSV upload is for workforce only. Students are added one at a time from the class roster, where the
+workforce captures their details and the profile is created enrolled into that class.
+
+- Super Admin only; all-or-nothing, preceded by a pre-flight validation report; insert-only for v1.
+- Duplicate detection is a soft warning surfaced for human adjudication rather than auto-rejected.
 - Worker import triggers a welcome email with a single-use invite token. The claim flow opens from
   that link, asks for the phone number as a second factor, displays the matched details for
   confirmation, then sets a password. Primary login is phone + password.
+
+## Student records
+
+- Class workforce may correct every profile field: name, gender, date of birth, contact details,
+  guardian and occupation.
+- Register entries and scores are Super Admin only, corrected from the student profile.
+- Selecting a student on the roster opens their profile card, which carries the remove action.
+- The roster also shows a class history: each Sunday of the quarter with attendance counts, average
+  score and whether the register is complete.
 
 ## Technical
 
@@ -102,10 +122,92 @@ action; the link to the originating visitor record is preserved.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Next.js 15 (App Router) | Next 16 is too new for the LiveKit/Serwist/Supabase ecosystem.                                                      |
 | Tailwind 3              | Parity with the EGC codebase; Tailwind 4's CSS-first config would fork our styling conventions.                     |
-| Supabase + RLS          | Access rules belong in the database. EGC's app-layer HOC approach does not express "teacher sees only their class". |
+| Supabase + RLS          | SBS's access rules are row-level and time-bounded, so they belong in the database where no route can bypass them. EGC enforces authorization correctly server-side per API route, but that depends on remembering the check at every call site — workable for its admin-or-attendee model, riskier for per-class scoping. RLS also removes the serverless connection-pool failure mode a Prisma pool brings. |
 | LiveKit                 | Per PRD. EGC has working Agora token generation as a proven in-house fallback.                                      |
-| Repository pattern      | UI is built against a typed interface backed by mock fixtures, then swapped to Supabase without touching screens.   |
+| Repository pattern      | Screens depend on a typed interface, never on a query. The UI was built against fixtures and swapped to Supabase without a screen changing; the interface is what made that possible, and it stays because it is also what keeps queries out of components. |
+| Supabase only           | The mock has been removed. Two data paths meant every behaviour was written twice and only one of them was ever true, and a screen that worked on fixtures proved nothing about the database. |
 | npm `overrides`         | Patches `postcss` and `sharp` advisories inside Next 15 without upgrading to Next 16.                               |
+
+## Access control
+
+Enforced by Postgres row level security, not application code, so no route or client query can
+bypass it. Migration `0003_row_level_security.sql` holds the policies.
+
+| Rule | Enforcement |
+| --- | --- |
+| Workforce read and write only their own class | `my_class_ids()` resolves the assignment for the active year |
+| Register writes only inside the seven-day window | `session_is_open(session_date)` in the policy predicate |
+| Super Admin edits any Sunday at any time | `is_super_admin()` short-circuits every policy |
+| A worker sees only their own prep and Sunday records | `profile_id = current_profile_id()` |
+| Workforce cannot grant themselves a pass | Insert policy requires `consumed_allowance` true and `granted_by` null |
+| Audit log is read-only, and Super Admin only | Select policy plus a trigger rejecting update and delete |
+| Student codes are immutable | `before update` trigger |
+
+Audit entries are written by database triggers (`0004_audit_triggers.sql`) rather than application
+code, so a correction made by any route is logged.
+
+`supabase/tests/rls.test.sql` proves these rules, including the negative cases: a teacher cannot
+read another class, edit a closed Sunday, or grant themselves a pass. Run it with
+`./supabase/tests/run-rls-tests.sh`, which needs Docker. `src/lib/data/supabase/rls.test.ts` asserts
+the same rules through the repository, needing no Docker, and seeds a real teacher to do it.
+**Passing this proof is a hard gate before the pilot,** and it passed on 2026-08-22.
+
+## Authentication
+
+Workers sign in with phone and password. Supabase Auth is email-based, so `/api/auth/sign-in`
+resolves the phone to the account's email server-side using the service role, then performs the
+password sign-in. Workers never see an email address at sign-in. The failure response is identical
+whether the phone is unknown or the password is wrong, so the endpoint cannot be used to discover
+who has an account.
+
+The route returns the landing path as well. The roles are already loaded there, so computing the
+destination server-side saves a round trip and keeps the browser from ever deciding what a role may
+reach. A `?next=` from the middleware wins over it, filtered through `safeNext` so the login page
+cannot be turned into an open redirect.
+
+Route protection lives in `src/middleware.ts`, which refreshes the session and sends a signed-out
+visitor to the login page. It is **not** the access boundary — RLS is. A forged cookie still reads
+nothing; the middleware only decides which page someone is shown.
+
+Sign-out goes through `/api/auth/sign-out`. Clearing the cookie in the browser would leave the
+refresh token valid.
+
+The first account cannot be invited, because inviting requires an administrator. It is seeded
+directly with `scripts/seed-super-admin.mjs`.
+
+Everyone after is imported on the Workforce screen, which creates the profile, the `workforce` role
+and a pending invitation. The worker claims it at `/claim` by entering the phone number on their own
+record: their details appear only once it matches, and a mismatch says only that no invitation was
+found. Claiming creates the auth user and links it to the profile; if the link fails the auth user
+is deleted, because an auth user with no profile would block a second attempt.
+
+Password reset goes through Supabase's recovery email, addressed by resolving the phone to the
+account. The response is identical whether or not the number belongs to an account. The recovery
+tokens arrive in the URL fragment, which never reaches the server, so the link can only be validated
+in the browser.
+
+## The prep room
+
+Joining is gated twice: `getPrepRoomAccess` decides what the screen offers, and `/api/livekit/token`
+checks again before minting. A token is proof of permission to LiveKit, so issuing one to an
+ineligible worker would let anyone with the URL into the room.
+
+Attendance is recorded from LiveKit's `participant_joined` and `participant_left` webhooks, never
+from the browser. The on-screen timer is for the worker's own reassurance. Each event is stored, and
+minutes are recomputed from the whole stream rather than incremented, so a redelivered or
+out-of-order webhook converges on the same total instead of drifting. A duplicate event is a no-op:
+the events table is unique on session, profile, kind and timestamp.
+
+Marking prep attendance by hand cannot overwrite a record whose source is the room itself. Letting a
+hand-entry replace measured presence would make the threshold negotiable.
+
+## Time
+
+`TODAY` is the date in Africa/Lagos, not in the viewer's zone. The register's edit window and which
+Sunday is open follow the church's calendar, so a worker travelling abroad must not see a different
+Sunday from the one their class is recording. It is evaluated once per page load: screens compare
+dates during a render pass, and a value that changed mid-render could show a Sunday as both open and
+closed.
 
 ## Brand
 

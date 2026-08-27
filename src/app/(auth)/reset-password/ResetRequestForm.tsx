@@ -27,10 +27,23 @@ export function ResetRequestForm() {
 
     setError(null);
     setSubmitting(true);
-    setTimeout(() => {
-      setSubmitting(false);
-      setSent(true);
-    }, 600);
+    void request();
+  }
+
+  async function request(): Promise<void> {
+    try {
+      await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone }),
+      });
+    } catch {
+      // Swallowed on purpose: a network error and an unknown number must look the same, or the
+      // difference tells an attacker which numbers have accounts.
+    }
+
+    setSubmitting(false);
+    setSent(true);
   }
 
   if (isSent) {

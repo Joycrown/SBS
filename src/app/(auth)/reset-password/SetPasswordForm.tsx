@@ -1,17 +1,62 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2 } from 'lucide-react';
-import { Button, Field, PasswordInput, PasswordRules } from '@/components/ui';
+import { AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { Button, Field, PasswordInput, PasswordRules, Spinner } from '@/components/ui';
 import { isValidPassword } from '@/lib/domain/credentials';
+import { browserClient } from '@/lib/supabase/clients';
+import { errorMessage } from '@/lib/utils/errorMessage';
 
+type State = 'checking' | 'ready' | 'invalid' | 'done';
+
+/**
+ * Sets a new password from a recovery link.
+ *
+ * Supabase puts the recovery tokens in the URL fragment, which never reaches the server, so the
+ * link can only be validated here in the browser. The client exchanges the fragment for a session
+ * on load; if there is no session, the link was never valid or has already been used.
+ */
 export function SetPasswordForm() {
+  const [state, setState] = useState<State>('checking');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setSubmitting] = useState(false);
-  const [isDone, setDone] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      const client = browserClient();
+      const { data } = await client.auth.getSession();
+      if (cancelled) return;
+
+      setState(data.session === null ? 'invalid' : 'ready');
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save(): Promise<void> {
+    const client = browserClient();
+    const { error: failure } = await client.auth.updateUser({ password });
+
+    if (failure !== null) {
+      // Supabase's auth messages are written for people — "New password should be different from
+      // the old password" — so they are worth showing, filtered in case one is not.
+      setError(errorMessage(failure, 'Could not set your password. Try again.'));
+      setSubmitting(false);
+      return;
+    }
+
+    // Signed out deliberately: the next sign-in should use the new password.
+    await client.auth.signOut();
+    setSubmitting(false);
+    setState('done');
+  }
 
   function handleSubmit(event: React.FormEvent): void {
     event.preventDefault();
@@ -28,13 +73,37 @@ export function SetPasswordForm() {
 
     setError(null);
     setSubmitting(true);
-    setTimeout(() => {
-      setSubmitting(false);
-      setDone(true);
-    }, 600);
+    void save();
   }
 
-  if (isDone) {
+  if (state === 'checking') {
+    return (
+      <div className="flex justify-center py-6">
+        <Spinner label="Checking your link" />
+      </div>
+    );
+  }
+
+  if (state === 'invalid') {
+    return (
+      <div className="text-center">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-subtle text-danger">
+          <AlertTriangle aria-hidden className="h-5 w-5" />
+        </div>
+        <p className="mt-3 text-sm text-slate-600">
+          This reset link is no longer valid. It may have expired or already been used.
+        </p>
+        <Link
+          href="/reset-password"
+          className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-medium text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          Request a new link
+        </Link>
+      </div>
+    );
+  }
+
+  if (state === 'done') {
     return (
       <div className="text-center">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-success-subtle text-success">

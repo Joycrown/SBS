@@ -9,8 +9,6 @@ export type NavIcon =
   | 'prep'
   | 'calendar'
   | 'reports'
-  | 'audit'
-  | 'passes'
   | 'attendance';
 
 /** Kept as a literal union so Next's typed routes can validate every nav destination. */
@@ -19,14 +17,13 @@ export type NavHref =
   | '/admin/classes'
   | '/admin/students'
   | '/admin/workforce'
-  | '/admin/prep'
-  | '/admin/passes'
   | '/admin/year'
+  | '/admin/reshuffle'
   | '/admin/reports'
-  | '/admin/audit'
   | '/class'
   | '/class/register'
   | '/class/students'
+  | '/class/history'
   | '/me/attendance'
   | '/me/prep';
 
@@ -79,23 +76,16 @@ export const NAV_ITEMS: readonly NavItem[] = [
     roles: ['super_admin'],
   },
   {
-    href: '/admin/prep',
-    label: 'Prep attendance',
-    icon: 'prep',
-    section: 'administration',
-    roles: ['super_admin'],
-  },
-  {
-    href: '/admin/passes',
-    label: 'Pass requests',
-    icon: 'passes',
-    section: 'administration',
-    roles: ['super_admin'],
-  },
-  {
     href: '/admin/year',
     label: 'School year',
     icon: 'calendar',
+    section: 'administration',
+    roles: ['super_admin'],
+  },
+  {
+    href: '/admin/reshuffle',
+    label: 'Annual reshuffle',
+    icon: 'classes',
     section: 'administration',
     roles: ['super_admin'],
   },
@@ -106,14 +96,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'administration',
     roles: ['super_admin'],
   },
-  {
-    href: '/admin/audit',
-    label: 'Audit log',
-    icon: 'audit',
-    section: 'administration',
-    roles: ['super_admin'],
-  },
-
   {
     href: '/class',
     label: 'Overview',
@@ -140,6 +122,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
 
   {
+    href: '/class/history',
+    label: 'Class history',
+    icon: 'calendar',
+    section: 'class',
+    roles: ['workforce'],
+    requiresClassAssignment: true,
+  },
+
+  {
     href: '/me/attendance',
     label: 'My attendance',
     icon: 'attendance',
@@ -148,7 +139,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     href: '/me/prep',
-    label: 'Join prep class',
+    label: 'Prep class',
     icon: 'prep',
     section: 'personal',
     roles: ['workforce'],
@@ -177,6 +168,38 @@ export function activeNavHref(pathname: string, items: readonly NavItem[]): NavH
     .sort((a, b) => b.href.length - a.href.length);
 
   return matches[0]?.href ?? null;
+}
+
+/**
+ * Whether a path sits under any destination this person can see. Sub-pages such as
+ * `/admin/students/<id>` count, because they hang off a visible parent. Paths outside the nav tree
+ * entirely (`/login`, `/`) are permitted — they render their own shell-less screens.
+ */
+export function canVisit(pathname: string, items: readonly NavItem[]): boolean {
+  const sections = new Set(NAV_ITEMS.map((item) => `/${item.href.split('/')[1] ?? ''}`));
+  const root = `/${pathname.split('/')[1] ?? ''}`;
+  if (!sections.has(root)) return true;
+
+  return activeNavHref(pathname, items) !== null;
+}
+
+/**
+ * Parent route for a sub-page, or null when the path is itself a navigation destination. Drives the
+ * header back arrow, which must not appear where there is nothing above the current screen.
+ */
+export function parentHref(pathname: string, items: readonly NavItem[]): NavHref | null {
+  const destinations = new Set<string>(items.map((item) => item.href));
+  if (destinations.has(pathname)) return null;
+
+  const segments = pathname.split('/').filter((segment) => segment !== '');
+
+  while (segments.length > 1) {
+    segments.pop();
+    const candidate = `/${segments.join('/')}`;
+    if (destinations.has(candidate)) return candidate as NavHref;
+  }
+
+  return null;
 }
 
 export interface NavGroup {

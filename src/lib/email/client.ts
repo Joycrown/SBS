@@ -1,0 +1,43 @@
+export interface InvitationSendResult {
+  sent: number;
+  skipped: Array<{ email: string; reason: string }>;
+  failed: Array<{ email: string; reason: string }>;
+}
+
+/**
+ * Asks the server to deliver invitations for profiles that already exist.
+ *
+ * Separate from creating them on purpose: the people are on the workforce either way, and a screen
+ * must not report failure — or worse, unwind the import — because a mail server was briefly down.
+ */
+export async function sendInvitations(profileIds: readonly string[]): Promise<InvitationSendResult> {
+  const response = await fetch('/api/invitations/send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ profileIds }),
+  });
+
+  if (!response.ok) {
+    return {
+      sent: 0,
+      skipped: [],
+      failed: profileIds.map((id) => ({ email: id, reason: `HTTP ${response.status}` })),
+    };
+  }
+
+  return (await response.json()) as InvitationSendResult;
+}
+
+/** Phrases the outcome for a toast, or null when everything went out as expected. */
+export function describeSendGap(result: InvitationSendResult): string | null {
+  const undelivered = result.skipped.length + result.failed.length;
+  if (undelivered === 0) return null;
+
+  if (result.sent === 0) {
+    return undelivered === 1
+      ? 'The invitation could not be emailed. Resend it from the invitations list.'
+      : `None of the ${undelivered} invitations could be emailed. Resend them from the invitations list.`;
+  }
+
+  return `${undelivered} of ${result.sent + undelivered} invitations could not be emailed. Resend them from the invitations list.`;
+}

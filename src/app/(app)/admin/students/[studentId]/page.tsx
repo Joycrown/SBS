@@ -1,7 +1,7 @@
 import { AppShell } from '@/components/layout';
 import { StudentProfile } from './StudentProfile';
 
-export const metadata = { title: 'Student — SBS' };
+export const metadata = { title: 'Student' };
 
 export default async function StudentProfilePage({
   params,

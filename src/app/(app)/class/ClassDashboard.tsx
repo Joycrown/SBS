@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import { TODAY } from '@/lib/domain/clock';
 import type { ClassWithContext, QuarterClassSummary, VisitorRecord } from '@/lib/data/repository';
 import type { Quarter, Uuid } from '@/lib/data/types';
@@ -54,7 +55,7 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
         convertible: visitors.filter((record) => record.isConvertible),
       });
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : 'Could not load the dashboard');
+      setLoadError(loadFailureMessage(error, 'the dashboard'));
     }
   }, [classId, repository]);
 

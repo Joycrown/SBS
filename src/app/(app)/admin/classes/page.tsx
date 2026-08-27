@@ -1,7 +1,7 @@
 import { AppShell } from '@/components/layout';
 import { ClassesScreen } from './ClassesScreen';
 
-export const metadata = { title: 'Classes — SBS' };
+export const metadata = { title: 'Classes' };
 
 export default function AdminClassesPage() {
   return (

@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { LogOut, Menu } from 'lucide-react';
-import { Avatar } from '@/components/ui';
-import { signOut } from '@/lib/auth/mockSession';
-import { visibleNavItems } from '@/lib/domain/navigation';
-import { PersonaSwitcher } from './PersonaSwitcher';
+import { ArrowLeft, LogOut, Menu } from 'lucide-react';
+import { Avatar, Spinner } from '@/components/ui';
+import { endSession } from '@/lib/auth/session';
+import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain/navigation';
+import { OfflineBanner } from './OfflineBanner';
 import { Sidebar } from './Sidebar';
 import { useSession } from './SessionProvider';
 
@@ -20,13 +21,27 @@ export interface AppShellProps {
 export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { session } = useSession();
+  const { session, isReady, loadError, retry } = useSession();
   const [isNavOpen, setNavOpen] = useState(false);
 
-  const items = visibleNavItems({
-    roles: session.roles,
-    hasClassAssignment: session.hasClassAssignment,
-  });
+  const items =
+    session === null
+      ? []
+      : visibleNavItems({
+          roles: session.roles,
+          hasClassAssignment: session.hasClassAssignment,
+        });
+  const backHref = parentHref(pathname, items);
+  const isPermitted = session !== null && canVisit(pathname, items);
+
+  // A role cannot reach every route, so land them somewhere they can rather than rendering a screen
+  // with nothing active in the sidebar.
+  useEffect(() => {
+    if (session === null || isPermitted) return;
+    router.replace(
+      landingHref({ roles: session.roles, hasClassAssignment: session.hasClassAssignment }),
+    );
+  }, [isPermitted, router, session]);
 
   useEffect(() => {
     setNavOpen(false);
@@ -49,8 +64,61 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     };
   }, [isNavOpen]);
 
+  if (!isReady) {
+    return (
+      <div className="flex h-dvh items-center justify-center">
+        <Spinner label="Loading your account" />
+      </div>
+    );
+  }
+
+  // A failure to load is not the same as having no profile: retrying is the right offer, where
+  // "ask an administrator" would send someone away over a dropped connection.
+  if (loadError !== null) {
+    return (
+      <div className="flex h-dvh items-center justify-center px-6">
+        <div className="max-w-sm text-center">
+          <h1 className="text-base font-bold text-slate-900">Could not load your account</h1>
+          <p className="mt-2 text-sm text-slate-500">{loadError}</p>
+          <button
+            type="button"
+            onClick={retry}
+            className="mt-4 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-white hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (session === null) {
+    return (
+      <div className="flex h-dvh items-center justify-center px-6">
+        <div className="max-w-sm text-center">
+          <h1 className="text-base font-bold text-slate-900">Your account is not set up yet</h1>
+          <p className="mt-2 text-sm text-slate-500">
+            You are signed in, but no Sunday Bible School record is linked to this account. Ask an
+            administrator to finish setting it up.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void endSession().then(() => router.push('/login'));
+            }}
+            className="mt-4 rounded-lg px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div className="flex min-h-dvh">
+    /* The shell owns the viewport and the main pane scrolls on its own, so a wheel over the
+       sidebar cannot move the page behind it. */
+    <div data-viewport-locked className="flex h-dvh overflow-hidden">
       <Sidebar
         items={items}
         pathname={pathname}
@@ -60,7 +128,8 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         onClose={() => setNavOpen(false)}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <OfflineBanner />
         <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 backdrop-blur">
           <div className="flex items-center gap-3 px-4 py-3">
             <button
@@ -73,6 +142,16 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               <Menu aria-hidden className="h-5 w-5" />
             </button>
 
+            {backHref === null ? null : (
+              <Link
+                href={backHref}
+                aria-label="Back"
+                className="-ml-1 rounded-lg p-2.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <ArrowLeft aria-hidden className="h-5 w-5" />
+              </Link>
+            )}
+
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-base font-bold text-slate-900">{title}</h1>
               {subtitle === undefined ? null : (
@@ -81,9 +160,6 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              <div className="hidden sm:block">
-                <PersonaSwitcher />
-              </div>
               {actions}
               <div className="flex items-center gap-2 border-l border-slate-100 pl-2">
                 <div className="hidden text-right sm:block">
@@ -98,8 +174,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
                   type="button"
                   aria-label="Sign out"
                   onClick={() => {
-                    signOut();
-                    router.push('/login');
+                    void endSession().then(() => router.push('/login'));
                   }}
                   className="rounded-lg p-2.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
@@ -108,13 +183,9 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               </div>
             </div>
           </div>
-
-          <div className="px-4 pb-2 sm:hidden">
-            <PersonaSwitcher />
-          </div>
         </header>
 
-        <main className="flex-1 px-4 py-5">{children}</main>
+        <main className="flex-1 px-4 py-5">{isPermitted ? children : null}</main>
       </div>
     </div>
   );

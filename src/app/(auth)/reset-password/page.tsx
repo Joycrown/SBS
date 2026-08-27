@@ -1,56 +1,35 @@
-import Link from 'next/link';
-import { AlertTriangle } from 'lucide-react';
 import { AuthShell } from '@/components/layout/AuthShell';
 import { ResetRequestForm } from './ResetRequestForm';
 import { SetPasswordForm } from './SetPasswordForm';
 
-export const metadata = { title: 'Reset password — SBS' };
+export const metadata = { title: 'Reset password' };
 
-/** Demo tokens so every state is reachable without a mail server. */
-const VALID_TOKEN = 'valid';
-const EXPIRED_TOKENS = new Set(['expired', 'used']);
-
+/**
+ * One route for both halves of the reset.
+ *
+ * A recovery link arrives with its tokens in the URL fragment, which is never sent to the server, so
+ * the page cannot tell the two cases apart here. `?type=recovery` in the query is what Supabase adds
+ * to the redirect, and the form itself confirms the link is real before offering the fields.
+ */
 export default async function ResetPasswordPage({
   searchParams,
 }: {
-  searchParams: Promise<{ token?: string }>;
+  searchParams: Promise<{ type?: string; code?: string }>;
 }) {
-  const { token } = await searchParams;
+  const { type, code } = await searchParams;
+  const isRecovery = type === 'recovery' || code !== undefined;
 
-  if (token === undefined) {
+  if (isRecovery) {
     return (
-      <AuthShell title="Reset password" description="We will email you a link">
-        <ResetRequestForm />
-      </AuthShell>
-    );
-  }
-
-  if (token !== VALID_TOKEN) {
-    const reason = EXPIRED_TOKENS.has(token)
-      ? 'This reset link has expired or has already been used.'
-      : 'This reset link is not valid.';
-
-    return (
-      <AuthShell title="Link no longer valid">
-        <div className="text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-danger-subtle text-danger">
-            <AlertTriangle aria-hidden className="h-5 w-5" />
-          </div>
-          <p className="mt-3 text-sm text-slate-600">{reason}</p>
-          <Link
-            href="/reset-password"
-            className="mt-5 inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-primary px-4 text-sm font-medium text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-          >
-            Request a new link
-          </Link>
-        </div>
+      <AuthShell title="Choose a new password" description="Then sign in with it">
+        <SetPasswordForm />
       </AuthShell>
     );
   }
 
   return (
-    <AuthShell title="Choose a new password" description="Then sign in with it">
-      <SetPasswordForm />
+    <AuthShell title="Reset password" description="We will email you a link">
+      <ResetRequestForm />
     </AuthShell>
   );
 }

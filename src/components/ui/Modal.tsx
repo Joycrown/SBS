@@ -28,6 +28,17 @@ export function Modal({
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  /**
+   * Held in a ref so the effect below does not depend on it.
+   *
+   * Callers pass `onClose={() => setOpen(false)}`, which is a new function every render. If the
+   * effect depended on it, every keystroke in a field would tear the effect down and set up again —
+   * and the cleanup restores focus to whatever was focused before the modal opened, so typing threw
+   * you out of the input after one character.
+   */
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
     if (!isOpen) return;
 
@@ -39,7 +50,7 @@ export function Modal({
 
     function onKeyDown(event: KeyboardEvent): void {
       if (event.key === 'Escape') {
-        onClose();
+        closeRef.current();
         return;
       }
       if (event.key !== 'Tab') return;
@@ -67,7 +78,9 @@ export function Modal({
       document.body.style.overflow = overflow;
       if (previous instanceof HTMLElement) previous.focus();
     };
-  }, [isOpen, onClose]);
+    // Deliberately only `isOpen`: this must run when the modal opens and closes, never on a
+    // re-render caused by typing.
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

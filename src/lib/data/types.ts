@@ -184,6 +184,10 @@ export interface PrepSession {
   mode: PrepSessionMode;
   durationMinutes: number | null;
   livekitRoom: string | null;
+  /** When a Super Admin opened the session. Null means the class has not begun. */
+  startedAt: Timestamp | null;
+  startedBy: Uuid | null;
+  endedAt: Timestamp | null;
   createdAt: Timestamp;
 }
 
