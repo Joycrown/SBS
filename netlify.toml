@@ -6,6 +6,21 @@
   # Matches the engines field in package.json. Netlify's default is older than the SDKs expect.
   NODE_VERSION = "20.9.0"
 
+  # Values that are published by design, exempted from secret scanning.
+  #
+  # Netlify flags any environment value it finds in the repository. These seven are all meant to be
+  # public — every NEXT_PUBLIC_ one is compiled into the browser bundle, the addresses appear on
+  # every message the app sends, and APP_URL is printed in every invitation link. The anon key is
+  # safe because RLS, not secrecy, decides what it can read.
+  #
+  # NEXT_PUBLIC_ENVIRONMENT is the worst offender: its value is the word "production", which the
+  # scanner then finds in the zod enum that validates it, in `=== 'production'`, and in prose.
+  #
+  # Exempted by key rather than by path, so every genuinely secret value — the service role key,
+  # the database password, the LiveKit secret, the Resend key, CRON_SECRET — stays scanned
+  # everywhere in the repository.
+  SECRETS_SCAN_OMIT_KEYS = "NEXT_PUBLIC_ENVIRONMENT,NEXT_PUBLIC_SUPABASE_URL,NEXT_PUBLIC_SUPABASE_ANON_KEY,NEXT_PUBLIC_LIVEKIT_URL,EMAIL_FROM,EMAIL_REPLY_TO,APP_URL"
+
 # The Next.js runtime. Handles SSR, route handlers and middleware; without it only static files
 # would be served and every API route would 404.
 [[plugins]]
