@@ -189,6 +189,12 @@ export class SupabaseRepository implements Repository {
   unassignFromClass: Repository['unassignFromClass'] = (profileId) =>
     workforce.unassignFromClass(this.client, profileId);
 
+  listProfileRoles: Repository['listProfileRoles'] = (profileId) =>
+    workforce.listProfileRoles(this.client, profileId);
+
+  setAdminRole: Repository['setAdminRole'] = (profileId, isAdmin) =>
+    workforce.setAdminRole(this.client, profileId, isAdmin);
+
   listClassWorkforce: Repository['listClassWorkforce'] = (classId) =>
     workforce.listClassWorkforce(this.client, classId);
 

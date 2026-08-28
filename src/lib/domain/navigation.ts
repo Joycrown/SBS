@@ -17,6 +17,7 @@ export type NavHref =
   | '/admin/classes'
   | '/admin/students'
   | '/admin/workforce'
+  | '/admin/attendance'
   | '/admin/year'
   | '/admin/reshuffle'
   | '/admin/reports'
@@ -74,6 +75,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: 'workforce',
     section: 'administration',
     roles: ['super_admin'],
+  },
+  {
+    // An admin's only screen. A Super Admin sees it too — the same marking, without having to open
+    // a worker's record one at a time.
+    href: '/admin/attendance',
+    label: 'Attendance',
+    icon: 'attendance',
+    section: 'administration',
+    roles: ['super_admin', 'admin'],
   },
   {
     href: '/admin/year',
@@ -152,7 +162,16 @@ export interface NavAudience {
 }
 
 export function visibleNavItems({ roles, hasClassAssignment }: NavAudience): NavItem[] {
+  /*
+   * A Super Admin administers the school rather than teaching in it: no class of their own, no
+   * Thursday prep, no attendance to look at. Their nav is the administration section only, even if
+   * the profile also carries the workforce role — otherwise a "My class" section would appear
+   * leading to screens that have nothing to show them.
+   */
+  const isAdminOnly = roles.includes('super_admin');
+
   return NAV_ITEMS.filter((item) => {
+    if (isAdminOnly && item.section !== 'administration') return false;
     if (!item.roles.some((role) => roles.includes(role))) return false;
     if (item.requiresClassAssignment === true && !hasClassAssignment) return false;
     return true;
@@ -221,6 +240,9 @@ export function groupNavItems(items: readonly NavItem[]): NavGroup[] {
 
 export function landingHref({ roles, hasClassAssignment }: NavAudience): NavHref {
   if (roles.includes('super_admin')) return '/admin';
+  // An admin's only administration screen. Checked before the class, since someone holding both
+  // roles opened the app to do the job the extra role gave them.
+  if (roles.includes('admin')) return '/admin/attendance';
   if (hasClassAssignment) return '/class';
   return '/me/attendance';
 }

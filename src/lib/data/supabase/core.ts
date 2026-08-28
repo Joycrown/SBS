@@ -21,6 +21,7 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { sessionScore } from '@/lib/domain/scoring';
+import { cachedRead } from './shared';
 
 /**
  * Reads shared by most screens. Every query goes through RLS, so a workforce member's results are
@@ -61,13 +62,20 @@ export async function getSessionUser(client: Client): Promise<SessionUser | null
   };
 }
 
+/**
+ * Cached: nearly every screen awaits this before it can issue any other query, so it is the one read
+ * that is always on the critical path. It changes a few times a year, and the cache expires in
+ * seconds, so activating a new year still takes effect straight away.
+ */
 export async function getActiveSchoolYear(client: Client): Promise<SchoolYear | null> {
-  const row = unwrapMaybe(
-    await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
-    'Loading the active school year',
-  );
+  return cachedRead(client, 'activeSchoolYear', async () => {
+    const row = unwrapMaybe(
+      await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
+      'Loading the active school year',
+    );
 
-  return row === null ? null : toSchoolYear(row);
+    return row === null ? null : toSchoolYear(row);
+  });
 }
 
 export async function listSchoolYears(client: Client): Promise<SchoolYear[]> {
@@ -79,17 +87,20 @@ export async function listSchoolYears(client: Client): Promise<SchoolYear[]> {
   return rows.map(toSchoolYear);
 }
 
+/** Cached: the quarter calendar is fixed once the year is set up, and several screens chain off it. */
 export async function listQuarters(client: Client, schoolYearId: Uuid): Promise<Quarter[]> {
-  const rows = unwrap(
-    await client
-      .from('quarters')
-      .select('*')
-      .eq('school_year_id', schoolYearId)
-      .order('ordinal'),
-    'Loading quarters',
-  );
+  return cachedRead(client, `quarters:${schoolYearId}`, async () => {
+    const rows = unwrap(
+      await client
+        .from('quarters')
+        .select('*')
+        .eq('school_year_id', schoolYearId)
+        .order('ordinal'),
+      'Loading quarters',
+    );
 
-  return rows.map(toQuarter);
+    return rows.map(toQuarter);
+  });
 }
 
 export async function getCurrentQuarter(
@@ -104,13 +115,16 @@ export async function getCurrentQuarter(
   return match ?? null;
 }
 
+/** Cached: the five age categories are fixed reference data that no screen writes. */
 export async function listCategories(client: Client): Promise<Category[]> {
-  const rows = unwrap(
-    await client.from('categories').select('*').order('display_order'),
-    'Loading categories',
-  );
+  return cachedRead(client, 'categories', async () => {
+    const rows = unwrap(
+      await client.from('categories').select('*').order('display_order'),
+      'Loading categories',
+    );
 
-  return rows.map(toCategory);
+    return rows.map(toCategory);
+  });
 }
 
 export async function listClasses(
@@ -226,8 +240,23 @@ export async function getSessionForDate(
 }
 
 export async function getRoster(client: Client, classSessionId: Uuid): Promise<RosterRow[]> {
+  const { rows } = await rosterAndSession(client, classSessionId);
+  return rows;
+}
+
+/**
+ * The roster and the session it belongs to, in two round trips rather than three.
+ *
+ * The roster needs the session's `class_id` before it can ask for enrolments, so that read is
+ * genuinely sequential. What was wasteful was `getClassSummary` calling `getRoster` and then
+ * fetching the same session again for the offering — a third trip for a row already in hand.
+ */
+async function rosterAndSession(
+  client: Client,
+  classSessionId: Uuid,
+): Promise<{ rows: RosterRow[]; session: ClassSession | null }> {
   const session = await getClassSession(client, classSessionId);
-  if (session === null) return [];
+  if (session === null) return { rows: [], session: null };
 
   const [enrolments, entries] = await Promise.all([
     client
@@ -240,7 +269,7 @@ export async function getRoster(client: Client, classSessionId: Uuid): Promise<R
 
   const entryRows = unwrap(entries, 'Loading the register');
 
-  return unwrap(enrolments, 'Loading the roster')
+  const rows = unwrap(enrolments, 'Loading the roster')
     .map((row) => ({
       student: toStudent(embedded<Row<'students'>>(row.students)),
       enrollment: toEnrollment(embedded<Row<'enrollments'>>(row)),
@@ -250,14 +279,15 @@ export async function getRoster(client: Client, classSessionId: Uuid): Promise<R
           .map(toRegisterEntry)[0] ?? null,
     }))
     .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
+
+  return { rows, session };
 }
 
 export async function getClassSummary(
   client: Client,
   classSessionId: Uuid,
 ): Promise<ClassSummary> {
-  const roster = await getRoster(client, classSessionId);
-  const session = await getClassSession(client, classSessionId);
+  const { rows: roster, session } = await rosterAndSession(client, classSessionId);
 
   const counts = { present: 0, late: 0, absent: 0 };
   let scoreSum = 0;

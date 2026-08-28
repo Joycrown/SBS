@@ -30,12 +30,21 @@ describe('nav item integrity', () => {
 });
 
 describe('groupNavItems', () => {
-  it('groups a dual-role person into administration, class and personal', () => {
+  it('gives a Super Admin the administration section alone', () => {
+    // Even carrying the workforce role and a class: administering the school is not teaching in it.
     const groups = groupNavItems(
       visibleNavItems({ roles: ['super_admin', 'workforce'], hasClassAssignment: true }),
     );
 
-    expect(groups.map((g) => g.section)).toEqual(['administration', 'class', 'personal']);
+    expect(groups.map((g) => g.section)).toEqual(['administration']);
+  });
+
+  it('groups an assigned worker into class and personal', () => {
+    const groups = groupNavItems(
+      visibleNavItems({ roles: ['workforce'], hasClassAssignment: true }),
+    );
+
+    expect(groups.map((g) => g.section)).toEqual(['class', 'personal']);
   });
 
   it('omits a section with no visible items', () => {
@@ -84,16 +93,17 @@ describe('visibleNavItems', () => {
     expect(items.map((i) => i.href)).toContain('/class/register');
   });
 
-  it('combines both sets for a Super Admin who also teaches', () => {
-    const items = visibleNavItems({
+  it('keeps a Super Admin out of the class and personal screens', () => {
+    // A stale workforce role or class assignment must not put "My class" in front of someone whose
+    // account exists to administer the school. Those screens would have nothing to show them.
+    const hrefs = visibleNavItems({
       roles: ['super_admin', 'workforce'],
       hasClassAssignment: true,
-    });
-    const hrefs = items.map((i) => i.href);
+    }).map((item) => item.href);
 
     expect(hrefs).toContain('/admin');
-    expect(hrefs).toContain('/class/register');
-    expect(hrefs).toContain('/me/attendance');
+    expect(hrefs).not.toContain('/class/register');
+    expect(hrefs).not.toContain('/me/attendance');
   });
 
   it('returns nothing for a profile with no roles', () => {

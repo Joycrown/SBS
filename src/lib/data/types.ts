@@ -1,5 +1,8 @@
 export type CategoryCode = 'adults' | 'youths' | 'teenagers' | 'children';
-export type AppRole = 'super_admin' | 'workforce';
+/**
+ * super_admin: the whole school. admin: marks workforce attendance only. workforce: their own class.
+ */
+export type AppRole = 'super_admin' | 'admin' | 'workforce';
 export type ClassPosition = 'teacher' | 'secretary';
 export type AttendanceStatus = 'present' | 'late' | 'absent';
 export type PrepSessionMode = 'physical' | 'online' | 'combined';

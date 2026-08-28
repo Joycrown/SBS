@@ -157,17 +157,16 @@ if (Array.isArray(found.body) && found.body.length > 0) {
   console.log('  profile     created');
 }
 
-// 3. Roles. Super Admin also carries workforce, so the personal screens work for them too.
+// 3. Role. Super Admin only: administering the school is not teaching in it, so this account is
+// never on the workforce roster, never assigned a class, and has no prep or attendance of its own.
+// Someone who genuinely does both is given the workforce role deliberately, not by default.
 const roles = await rest('/profile_roles', {
   method: 'POST',
   headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-  body: JSON.stringify([
-    { profile_id: profileId, role: 'super_admin' },
-    { profile_id: profileId, role: 'workforce' },
-  ]),
+  body: JSON.stringify([{ profile_id: profileId, role: 'super_admin' }]),
 });
 if (!roles.ok) fail('roles', roles.body?.message ?? 'grant failed');
-console.log('  roles       super_admin, workforce');
+console.log('  roles       super_admin');
 
 console.log('\nSign in with:');
 console.log(`  phone     ${phone}`);

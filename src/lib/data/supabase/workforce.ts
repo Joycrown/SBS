@@ -1,4 +1,11 @@
-import type { ClassAssignment, ClassPosition, Invitation, Profile, Uuid } from '@/lib/data/types';
+import type {
+  AppRole,
+  ClassAssignment,
+  ClassPosition,
+  Invitation,
+  Profile,
+  Uuid,
+} from '@/lib/data/types';
 import type {
   CreateWorkerInput,
   InvitationRow,
@@ -47,17 +54,32 @@ export async function listWorkforce(
   });
 }
 
+/**
+ * Everyone who teaches, which is not everyone with an account.
+ *
+ * Super Admins are excluded even when a profile also carries the workforce role. Administering the
+ * school is not teaching in it: they take no class, sit no Thursday prep, and have no attendance of
+ * their own, so listing them would put a row on the roster that none of its columns describe.
+ *
+ * Filtered here rather than in each caller, so the roster, the reports and the attendance marking
+ * cannot disagree about who the workforce is.
+ */
 async function workforceProfiles(client: Client): Promise<Array<Row<'profiles'>>> {
   const rows = unwrap(
     await client
       .from('profiles')
-      .select('*, profile_roles!inner(role)')
+      .select('*, profile_roles!inner(role), all_roles:profile_roles(role)')
       .eq('profile_roles.role', 'workforce')
       .order('full_name'),
     'Loading the workforce',
   );
 
-  return rows as Array<Row<'profiles'>>;
+  return rows.filter(
+    (row) =>
+      !embedded<Array<{ role: string }>>(row.all_roles).some(
+        (entry) => entry.role === 'super_admin',
+      ),
+  ) as Array<Row<'profiles'>>;
 }
 
 export async function getProfile(client: Client, profileId: Uuid): Promise<Profile | null> {
@@ -313,6 +335,50 @@ export async function unassignFromClass(client: Client, profileId: Uuid): Promis
   );
 }
 
+export async function listProfileRoles(client: Client, profileId: Uuid): Promise<AppRole[]> {
+  const rows = unwrap(
+    await client.from('profile_roles').select('role').eq('profile_id', profileId),
+    'Loading their roles',
+  );
+
+  return rows.map((row) => row.role);
+}
+
+/**
+ * Grants or revokes `admin`.
+ *
+ * Only that role: `workforce` comes with being on the roster, and `super_admin` is not something a
+ * screen should hand out. The write policy on `profile_roles` is Super Admin only, so an admin
+ * cannot reach this to promote themselves.
+ */
+export async function setAdminRole(
+  client: Client,
+  profileId: Uuid,
+  isAdmin: boolean,
+): Promise<AppRole[]> {
+  if (isAdmin) {
+    unwrap(
+      await client
+        .from('profile_roles')
+        .upsert({ profile_id: profileId, role: 'admin' }, { onConflict: 'profile_id,role' })
+        .select('role'),
+      'Granting the admin role',
+    );
+  } else {
+    unwrap(
+      await client
+        .from('profile_roles')
+        .delete()
+        .eq('profile_id', profileId)
+        .eq('role', 'admin')
+        .select('role'),
+      'Removing the admin role',
+    );
+  }
+
+  return listProfileRoles(client, profileId);
+}
+
 /** Who is assigned to a class this year, for the class's own workforce panel. */
 export async function listClassWorkforce(
   client: Client,
@@ -398,6 +464,26 @@ export async function importWorkers(
 
   const expiresAt = new Date(Date.now() + INVITATION_DAYS * 86_400_000).toISOString();
 
+  // Matched back by phone, not by position: an insert makes no promise about the order it returns
+  // rows in, and pairing by index would assign people to the wrong classes.
+  const idByPhone = new Map(created.map((row) => [row.phone, row.id]));
+  const needsAssignment = rows.some((row) => row.classId != null);
+  const schoolYearId = needsAssignment ? await requireActiveYearId(client) : null;
+
+  const assignments = rows.flatMap((row) => {
+    const profileId = row.classId == null ? undefined : idByPhone.get(row.phone);
+    if (profileId === undefined || row.classId == null || schoolYearId === null) return [];
+
+    return [
+      {
+        profile_id: profileId,
+        class_id: row.classId,
+        school_year_id: schoolYearId,
+        position: row.position ?? ('teacher' as const),
+      },
+    ];
+  });
+
   await Promise.all([
     client.from('profile_roles').insert(
       created.map((row) => ({ profile_id: row.id, role: 'workforce' as const })),
@@ -409,6 +495,13 @@ export async function importWorkers(
         expires_at: expiresAt,
       })),
     ),
+    // Upserted for the same reason a single assignment is: one class per person per year, and a
+    // file naming someone already assigned is a move rather than a conflict.
+    assignments.length === 0
+      ? Promise.resolve(null)
+      : client
+          .from('class_assignments')
+          .upsert(assignments, { onConflict: 'profile_id,school_year_id' }),
   ]);
 
   return { created: created.map(toProfile), duplicatePhones: [], duplicateEmails: [] };

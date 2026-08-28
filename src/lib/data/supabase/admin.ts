@@ -28,7 +28,7 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { isFrequentlyAbsent } from '@/lib/domain/absence';
-import { CONVERSION_THRESHOLD, today } from './shared';
+import { CONVERSION_THRESHOLD, invalidateReferenceCache, today } from './shared';
 
 export async function updateYearAllowances(
   client: Client,
@@ -53,6 +53,7 @@ export async function updateYearAllowances(
     'Saving the allowances',
   );
 
+  invalidateReferenceCache(client);
   return toSchoolYear(row);
 }
 
@@ -126,6 +127,7 @@ export async function createSchoolYear(
     'Creating the Thursday calendar',
   );
 
+  invalidateReferenceCache(client);
   return toSchoolYear(year);
 }
 
@@ -147,6 +149,7 @@ export async function renameSchoolYear(
     'Renaming the school year',
   );
 
+  invalidateReferenceCache(client);
   return toSchoolYear(row);
 }
 
@@ -367,6 +370,7 @@ export async function setQuarterLessonCounts(
     );
   }
 
+  invalidateReferenceCache(client);
   return { movedQuarters, sundaysRebuilt };
 }
 
@@ -428,6 +432,9 @@ export async function activateSchoolYear(
     'Activating the school year',
   );
 
+  // Which year is active is the most cached read in the app, so this must clear immediately rather
+  // than let open tabs keep the closed year for the rest of the TTL.
+  invalidateReferenceCache(client);
   return toSchoolYear(activated);
 }
 

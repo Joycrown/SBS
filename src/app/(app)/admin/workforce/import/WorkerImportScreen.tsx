@@ -33,6 +33,9 @@ import type { Profile } from '@/lib/data/types';
 import {
   validateWorkerCsv,
   workerCsvTemplate,
+  WORKER_COLUMNS,
+  WORKER_COLUMN_NOTES,
+  WORKER_EXAMPLE_ROW,
   type WorkerImportReport,
 } from '@/lib/domain/workerImport';
 
@@ -62,8 +65,23 @@ export function WorkerImportScreen() {
     setFailure(null);
     setFileName(file.name);
 
-    const [text, rows] = await Promise.all([file.text(), repository.listWorkforceRows('year-2026')]);
-    setReport(validateWorkerCsv(text, rows.map((row) => row.profile.phone)));
+    // Phones already in use come from the real workforce, so the report flags a clash before the
+    // import is attempted rather than after the database refuses the whole file. The classes go in
+    // too, so a class named in the file is resolved to an id or reported as a typo.
+    const year = await repository.getActiveSchoolYear();
+    const [text, rows, classes] = await Promise.all([
+      file.text(),
+      year === null ? Promise.resolve([]) : repository.listWorkforceRows(year.id),
+      year === null ? Promise.resolve([]) : repository.listClasses(year.id),
+    ]);
+
+    setReport(
+      validateWorkerCsv(
+        text,
+        rows.map((row) => row.profile.phone),
+        classes.map((entry) => ({ id: entry.class.id, name: entry.class.name })),
+      ),
+    );
     setStage('report');
   }
 
@@ -264,19 +282,9 @@ export function WorkerImportScreen() {
   return (
     <div className="space-y-3">
       <Card>
-        <CardHeader
-          title="Import workforce"
-          subtitle="Super Admin only · all or nothing"
-          action={
-            <Button
-              variant="outline"
-              onClick={() => download(workerCsvTemplate(), 'sbs-workforce-template.csv')}
-            >
-              <Download aria-hidden className="h-4 w-4" />
-              Template
-            </Button>
-          }
-        />
+        {/* The template download lives beside the column list below, where it is useful, rather
+            than in the header where it competed with the drop zone and was easy to miss. */}
+        <CardHeader title="Import workforce" subtitle="Super Admin only · all or nothing" />
         <div className="p-4">
           <label
             htmlFor="worker-csv"
@@ -308,6 +316,45 @@ export function WorkerImportScreen() {
               }}
             />
           </label>
+
+          {/*
+           * The format, stated on the page rather than only inside the downloaded file. Someone who
+           * already has a spreadsheet needs to know the columns without fetching a template first,
+           * and a wrong header is the commonest reason an import fails.
+           */}
+          <div className="mt-4 rounded-xl bg-slate-50 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="label-micro">Columns, in this order</p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => download(workerCsvTemplate(), 'sbs-workforce-template.csv')}
+              >
+                <Download aria-hidden className="h-3.5 w-3.5" />
+                Download template
+              </Button>
+            </div>
+
+            <p className="mt-2 overflow-x-auto whitespace-nowrap font-mono text-xs text-slate-700">
+              {WORKER_COLUMNS.join(',')}
+            </p>
+
+            <dl className="mt-3 space-y-1.5">
+              {WORKER_COLUMN_NOTES.map(([column, note]) => (
+                <div key={column} className="flex gap-2 text-xs">
+                  <dt className="w-28 shrink-0 font-mono text-slate-500">{column}</dt>
+                  <dd className="min-w-0 text-slate-600">{note}</dd>
+                </div>
+              ))}
+            </dl>
+
+            <p className="mt-3 text-xs text-slate-500">
+              Extra columns are ignored, and the header row is required. An example row:
+            </p>
+            <p className="mt-1 overflow-x-auto whitespace-nowrap font-mono text-xs text-slate-700">
+              {WORKER_EXAMPLE_ROW}
+            </p>
+          </div>
         </div>
       </Card>
 

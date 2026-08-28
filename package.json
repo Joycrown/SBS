@@ -24,6 +24,7 @@
     "db:setup-year": "node scripts/setup-school-year.mjs",
     "check:auth": "node scripts/check-auth-flow.mjs",
     "check:services": "node scripts/check-services.mjs",
+    "check:admin-role": "node scripts/check-admin-role.mjs",
     "verify": "npm run build && npm run typecheck && npm run lint && npm run format:check && npm run test"
   },
   "overrides": {

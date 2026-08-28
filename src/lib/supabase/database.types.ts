@@ -412,17 +412,17 @@ export type Database = {
       profile_roles: {
         Row: {
           profile_id: string;
-          role: 'super_admin' | 'workforce';
+          role: 'super_admin' | 'workforce' | 'admin';
           granted_at: string;
         };
         Insert: {
           profile_id: string;
-          role: 'super_admin' | 'workforce';
+          role: 'super_admin' | 'workforce' | 'admin';
           granted_at?: string;
         };
         Update: {
           profile_id?: string;
-          role?: 'super_admin' | 'workforce';
+          role?: 'super_admin' | 'workforce' | 'admin';
           granted_at?: string;
         };
         Relationships: [];
@@ -761,7 +761,7 @@ export type Database = {
       session_is_open: { Args: { session_date: string }; Returns: boolean };
     };
     Enums: {
-      app_role: 'super_admin' | 'workforce';
+      app_role: 'super_admin' | 'workforce' | 'admin';
       attendance_status: 'present' | 'late' | 'absent';
       audit_action: 'insert' | 'update' | 'delete';
       category_code: 'adults' | 'youths' | 'teenagers' | 'children';

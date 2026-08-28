@@ -196,6 +196,10 @@ export interface CreateWorkerInput {
   email: string;
   gender?: Gender | null;
   isAlwaysRemote?: boolean;
+  /** Assigns them to a class on creation. Omitted leaves them unassigned, which is valid. */
+  classId?: Uuid | null;
+  /** Ignored without a class. Defaults to teacher when a class is given. */
+  position?: ClassPosition | null;
 }
 
 export interface WorkerImportOutcome {
@@ -526,6 +530,13 @@ export interface Repository {
   assignToClass(profileId: Uuid, classId: Uuid, position: ClassPosition): Promise<ClassAssignment>;
   /** Leaves them unassigned for the active year. Past years and attendance are untouched. */
   unassignFromClass(profileId: Uuid): Promise<void>;
+  /** Every role a worker holds, so the screen can show and change them. */
+  listProfileRoles(profileId: Uuid): Promise<AppRole[]>;
+  /**
+   * Grants or revokes the `admin` role, which permits marking workforce attendance and nothing
+   * else. Super Admin is never granted here — that is a deliberate act at the database.
+   */
+  setAdminRole(profileId: Uuid, isAdmin: boolean): Promise<AppRole[]>;
   /** Who is assigned to a class this year. */
   listClassWorkforce(
     classId: Uuid,

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Gift } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, Checkbox, Modal, Skeleton, useToast } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { PrepSession } from '@/lib/data/types';
+import type { AppRole, PrepSession } from '@/lib/data/types';
 import type { WorkerDetail } from '@/lib/data/repository';
 import { AssignClassControl } from './AssignClassControl';
 import { TODAY } from '@/lib/domain/clock';
@@ -52,14 +52,20 @@ export function WorkerDetailCard({
   const [isMarking, setMarking] = useState(false);
   const [isConfirming, setConfirming] = useState(false);
   const [isGranting, setGranting] = useState(false);
+  const [roles, setRoles] = useState<AppRole[]>([]);
+  const [isSavingRole, setSavingRole] = useState(false);
 
   const load = useCallback(async () => {
-    const [record, year, me] = await Promise.all([
+    const [record, year, me, held] = await Promise.all([
       repository.getWorkerDetail(profileId, schoolYearId),
       repository.getActiveSchoolYear(),
       repository.getSessionUser(),
+      // Roles are only readable by a Super Admin, so an admin viewing this gets an empty list and
+      // the toggle it gates is hidden anyway.
+      repository.listProfileRoles(profileId).catch(() => [] as AppRole[]),
     ]);
     setDetail(record);
+    setRoles(held);
 
     // Granting concerns the *next* Thursday, which may not be today's — so it is loaded here rather
     // than taken from the shared day. Anything missing hides the action rather than showing a dead
@@ -189,6 +195,33 @@ export function WorkerDetailCard({
         />
       </div>
 
+      <div className="border-t border-slate-100 px-4 pt-1">
+        <Checkbox
+          label="Can mark workforce attendance"
+          hint="Gives them one screen, Attendance, for marking Thursday prep and Sunday teaching. Nothing else — no students, classes or school year."
+          checked={roles.includes('admin')}
+          disabled={isSavingRole}
+          onChange={(event) => {
+            setSavingRole(true);
+            void repository
+              .setAdminRole(profileId, event.target.checked)
+              .then((next) => {
+                setRoles(next);
+                notify(
+                  'success',
+                  event.target.checked
+                    ? `${detail.profile.fullName} can now mark attendance`
+                    : `${detail.profile.fullName} can no longer mark attendance`,
+                );
+              })
+              .catch((error: unknown) =>
+                notify('error', saveFailureMessage(error, 'change that role')),
+              )
+              .finally(() => setSavingRole(false));
+          }}
+        />
+      </div>
+
       <div className="border-t border-slate-100 px-4">
         <Checkbox
           label="Approved to attend prep online every week"
@@ -203,7 +236,6 @@ export function WorkerDetailCard({
           }}
         />
       </div>
-
       {day === null || canMarkToday === null ? null : (
         <div className="border-t border-slate-100 p-4">
           <p className="label-micro">

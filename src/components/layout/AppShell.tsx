@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeft, LogOut, Menu } from 'lucide-react';
 import { Avatar, Spinner } from '@/components/ui';
 import { endSession } from '@/lib/auth/session';
+import type { AppRole } from '@/lib/data/types';
 import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain/navigation';
 import { OfflineBanner } from './OfflineBanner';
 import { Sidebar } from './Sidebar';
@@ -16,6 +17,20 @@ export interface AppShellProps {
   subtitle?: string;
   actions?: React.ReactNode;
   children: React.ReactNode;
+}
+
+/**
+ * What to call someone under their name in the header.
+ *
+ * Super Admin outranks a class: they administer the school rather than teaching in it, so a stale
+ * class assignment must not label them by a class they do not take. For everyone else the class
+ * comes first, because that is how a teacher thinks of themselves.
+ */
+function roleLabel(session: { className: string | null; roles: readonly AppRole[] }): string {
+  if (session.roles.includes('super_admin')) return 'Super Admin';
+  if (session.className !== null) return session.className;
+  if (session.roles.includes('admin')) return 'Attendance admin';
+  return 'Workforce';
 }
 
 export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
@@ -164,10 +179,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
               <div className="flex items-center gap-2 border-l border-slate-100 pl-2">
                 <div className="hidden text-right sm:block">
                   <p className="text-xs font-semibold text-slate-900">{session.fullName}</p>
-                  <p className="text-[11px] text-slate-500">
-                    {session.className ??
-                      (session.roles.includes('super_admin') ? 'Super Admin' : 'Workforce')}
-                  </p>
+                  <p className="text-[11px] text-slate-500">{roleLabel(session)}</p>
                 </div>
                 <Avatar fullName={session.fullName} size="sm" />
                 <button

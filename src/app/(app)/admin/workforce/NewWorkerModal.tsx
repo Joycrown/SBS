@@ -1,11 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Button, Checkbox, Field, Input, Modal, Select, useToast } from '@/components/ui';
-import type { CreateWorkerInput } from '@/lib/data/repository';
-import type { Gender } from '@/lib/data/types';
+import { getRepository } from '@/lib/data/provider';
+import type { ClassWithContext, CreateWorkerInput } from '@/lib/data/repository';
+import type { ClassPosition, Gender } from '@/lib/data/types';
 import { formatPhone, isValidPhone, normalisePhone } from '@/lib/domain/credentials';
+import { POSITION_LABEL } from '@/lib/domain/labels';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
 
 export interface NewWorkerModalProps {
@@ -25,6 +27,8 @@ const EMPTY = {
   email: '',
   gender: '' as Gender | '',
   isAlwaysRemote: false,
+  classId: '',
+  position: 'teacher' as ClassPosition,
 };
 
 /**
@@ -32,10 +36,30 @@ const EMPTY = {
  * login identifier, so phone and email are required and a duplicate phone is a hard error.
  */
 export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProps) {
+  const repository = useMemo(() => getRepository(), []);
   const { notify } = useToast();
   const [draft, setDraft] = useState(EMPTY);
+  const [classes, setClasses] = useState<ClassWithContext[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setSaving] = useState(false);
+
+  // Loaded once the modal opens rather than on mount: the list is only needed when it is shown.
+  useEffect(() => {
+    if (!isOpen || classes !== null) return;
+    let cancelled = false;
+
+    void (async () => {
+      const year = await repository.getActiveSchoolYear().catch(() => null);
+      if (year === null || cancelled) return;
+
+      const rows = await repository.listClasses(year.id).catch(() => []);
+      if (!cancelled) setClasses(rows);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, classes, repository]);
 
   function close(): void {
     setDraft(EMPTY);
@@ -76,6 +100,9 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
         email,
         gender: draft.gender === '' ? null : draft.gender,
         isAlwaysRemote: draft.isAlwaysRemote,
+        // Position only means something with a class, so it is sent only alongside one.
+        classId: draft.classId === '' ? null : draft.classId,
+        position: draft.classId === '' ? null : draft.position,
       });
 
       // A clash is the person's own input to fix, so it stays inline beside the fields. The form
@@ -161,6 +188,40 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
             onChange={(event) => setDraft({ ...draft, email: event.target.value })}
           />
         </Field>
+
+        {/* Optional: someone can be added now and placed later, which is the case when a file of
+            names arrives before the classes are settled. */}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Class" hint="Optional — can be assigned later">
+            <Select
+              value={draft.classId}
+              disabled={classes === null}
+              onChange={(event) => setDraft({ ...draft, classId: event.target.value })}
+            >
+              <option value="">Not assigned yet</option>
+              {(classes ?? []).map((entry) => (
+                <option key={entry.class.id} value={entry.class.id}>
+                  {entry.class.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Position">
+            <Select
+              value={draft.position}
+              disabled={draft.classId === ''}
+              onChange={(event) =>
+                setDraft({ ...draft, position: event.target.value as ClassPosition })
+              }
+            >
+              {(['teacher', 'secretary'] as const).map((value) => (
+                <option key={value} value={value}>
+                  {POSITION_LABEL[value]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
 
         <Checkbox
           label="Always remote"

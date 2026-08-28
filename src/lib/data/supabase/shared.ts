@@ -36,6 +36,65 @@ export function today(): DateOnly {
 }
 
 /**
+ * Reference data cached briefly against the client that fetched it.
+ *
+ * Every round trip to Supabase costs ~185ms regardless of how little it asks for, and the tables are
+ * tiny — so what makes a screen slow is the *number* of trips, not the SQL. Several of those trips
+ * fetch the same handful of rows: most screens open by awaiting the active school year before they
+ * can issue anything else, and helpers like `prepStandings` re-fetch the year their caller just had.
+ *
+ * Two deliberate constraints:
+ *
+ * Keyed on the client, not a module variable. A module variable is shared by every request a server
+ * handles, and would serve rows one person read under their RLS context to the next.
+ *
+ * Expiring, because the browser client is a singleton that lives as long as the tab. Without a TTL,
+ * a Super Admin who activates a new school year would keep seeing the old one in every open tab
+ * until they reloaded. Ten seconds is long enough to collapse one screen's burst of reads into a
+ * single trip and short enough that no one notices staleness.
+ *
+ * Only for rows a screen reads but never writes. Anything written and read back must not be cached,
+ * or the save appears to do nothing.
+ */
+const REFERENCE_TTL_MS = 10_000;
+
+interface CacheEntry {
+  value: Promise<unknown>;
+  storedAt: number;
+}
+
+const referenceCaches = new WeakMap<object, Map<string, CacheEntry>>();
+
+export function cachedRead<T>(client: Client, key: string, read: () => Promise<T>): Promise<T> {
+  let cache = referenceCaches.get(client);
+  if (cache === undefined) {
+    cache = new Map();
+    referenceCaches.set(client, cache);
+  }
+  const entries = cache;
+
+  const existing = entries.get(key);
+  if (existing !== undefined && Date.now() - existing.storedAt < REFERENCE_TTL_MS) {
+    return existing.value as Promise<T>;
+  }
+
+  // The promise is stored, not the resolved value, so concurrent callers share one in-flight
+  // request rather than each starting their own before the first resolves.
+  const pending = read().catch((error: unknown) => {
+    // A failure must not be remembered, or one dropped connection breaks the screen until reload.
+    entries.delete(key);
+    throw error;
+  });
+  entries.set(key, { value: pending, storedAt: Date.now() });
+  return pending;
+}
+
+/** Drops cached reference data, so a write that changes it is visible immediately. */
+export function invalidateReferenceCache(client: Client): void {
+  referenceCaches.delete(client);
+}
+
+/**
  * The acting profile, for columns like `recorded_by`. Cached per client because writes reference it
  * repeatedly and it cannot change within a request.
  */
@@ -92,24 +151,7 @@ export async function prepStanding(
     return { profileId: profile.id, allowance: 0, used: 0, remaining: 0, isExempt: true };
   }
 
-  const year = unwrapMaybe(
-    await client
-      .from('school_years')
-      .select('free_thursday_allowance')
-      .eq('id', schoolYearId)
-      .maybeSingle(),
-    'Loading the allowance',
-  );
-  const allowance = year?.free_thursday_allowance ?? 0;
-
-  const spendable = unwrap(
-    await client
-      .from('prep_sessions')
-      .select('id')
-      .eq('school_year_id', schoolYearId)
-      .neq('mode', 'combined'),
-    'Loading prep sessions',
-  ).map((row) => row.id);
+  const { allowance, spendable } = await passContext(client, schoolYearId);
 
   if (spendable.length === 0) {
     return { profileId: profile.id, allowance, used: 0, remaining: allowance, isExempt: false };
@@ -134,6 +176,38 @@ export async function prepStanding(
   };
 }
 
+/**
+ * The year's spendable Thursdays and its allowance — the two reads every standing needs.
+ *
+ * Cached together because they are read by `prepStanding`, `prepStandings` and the Workforce roster,
+ * which would otherwise each pay two round trips for the same unchanging rows.
+ */
+async function passContext(
+  client: Client,
+  schoolYearId: Uuid,
+): Promise<{ allowance: number; spendable: Uuid[] }> {
+  return cachedRead(client, `passContext:${schoolYearId}`, async () => {
+    // Parallel, not sequential: neither depends on the other, so this costs one round trip.
+    const [yearResult, sessionResult] = await Promise.all([
+      client
+        .from('school_years')
+        .select('free_thursday_allowance')
+        .eq('id', schoolYearId)
+        .maybeSingle(),
+      client
+        .from('prep_sessions')
+        .select('id')
+        .eq('school_year_id', schoolYearId)
+        .neq('mode', 'combined'),
+    ]);
+
+    return {
+      allowance: unwrapMaybe(yearResult, 'Loading the allowance')?.free_thursday_allowance ?? 0,
+      spendable: unwrap(sessionResult, 'Loading prep sessions').map((row) => row.id),
+    };
+  });
+}
+
 /** Standings for many workers at once, so a roster of 40 does not issue 80 queries. */
 export async function prepStandings(
   client: Client,
@@ -143,24 +217,7 @@ export async function prepStandings(
   const standings = new Map<Uuid, WorkerPrepStanding>();
   if (profiles.length === 0) return standings;
 
-  const year = unwrapMaybe(
-    await client
-      .from('school_years')
-      .select('free_thursday_allowance')
-      .eq('id', schoolYearId)
-      .maybeSingle(),
-    'Loading the allowance',
-  );
-  const allowance = year?.free_thursday_allowance ?? 0;
-
-  const spendable = unwrap(
-    await client
-      .from('prep_sessions')
-      .select('id')
-      .eq('school_year_id', schoolYearId)
-      .neq('mode', 'combined'),
-    'Loading prep sessions',
-  ).map((row) => row.id);
+  const { allowance, spendable } = await passContext(client, schoolYearId);
 
   const consumed =
     spendable.length === 0
