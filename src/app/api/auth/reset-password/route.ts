@@ -1,6 +1,7 @@
 import { serverEnv } from '@/lib/config/env';
 import { serviceClient } from '@/lib/supabase/clients';
 import { isValidPhone, normalisePhone } from '@/lib/domain/credentials';
+import { isLocalUrl } from '@/lib/email/config';
 import { sendEmail } from '@/lib/email/send';
 import { passwordResetEmail } from '@/lib/email/transactional';
 
@@ -38,7 +39,20 @@ export async function POST(request: Request): Promise<Response> {
   // An account that has never been claimed has no password to reset; they need the claim flow.
   if (!profile.is_active || profile.auth_user_id === null) return accepted;
 
-  const appUrl = serverEnv().APP_URL ?? new URL(request.url).origin;
+  /*
+   * The request's own origin wins over a localhost APP_URL.
+   *
+   * A reset arriving from the deployed site must point back at it. If APP_URL has been copied from
+   * another environment the request still knows where it came from, and that is the more reliable
+   * answer — a link to localhost is unusable to everyone but whoever set the variable.
+   */
+  const configured = serverEnv().APP_URL;
+  const origin = new URL(request.url).origin;
+  const appUrl = (
+    configured === undefined || (isLocalUrl(configured) && !isLocalUrl(origin))
+      ? origin
+      : configured
+  ).replace(/\/+$/, '');
 
   // Generated rather than sent by Supabase, so the recovery link arrives in our own letter instead
   // of an unbranded default. Supabase still owns the token; we only carry it.
@@ -50,8 +64,25 @@ export async function POST(request: Request): Promise<Response> {
 
   if (linkError !== null || link === null) return accepted;
 
+  const actionUrl = link.properties.action_link;
+
+  /*
+   * Supabase discards a redirect it does not recognise and substitutes the project's Site URL,
+   * without reporting it. The link still looks fine here and arrives pointing somewhere the reader
+   * cannot open — which is how a reset ended up sending people to localhost from production.
+   *
+   * Named in the log rather than left to be discovered from a screenshot. The reader still gets
+   * the letter: a link to the wrong host is more use to them than silence.
+   */
+  const honoured = new URL(actionUrl).searchParams.get('redirect_to') ?? '';
+  if (!honoured.startsWith(appUrl)) {
+    console.error(
+      `Password reset redirect was rewritten by Supabase: asked for ${appUrl}/reset-password, got ${honoured}. Add ${appUrl}/** to the project's Redirect URLs.`,
+    );
+  }
+
   const outcome = await sendEmail(
-    passwordResetEmail({ to: profile.email, actionUrl: link.properties.action_link }),
+    passwordResetEmail({ to: profile.email, actionUrl }),
   );
 
   // A reset that could not be delivered is worth knowing about, but the caller still learns nothing:

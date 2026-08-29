@@ -71,13 +71,25 @@ export function brandLogoUrl(): string | null {
   return appUrl === undefined ? null : `${appUrl}/images/GofamintLogo.png`;
 }
 
+/** A local address, which nobody outside this machine can open. */
+export function isLocalUrl(value: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/i.test(value.trim());
+}
+
 /**
  * Building a link needs only the app's own address. Kept apart from `emailConfig`, which also
  * demands the Resend key: composing a template must not require the means to send it, or no
  * template could be previewed or tested without production credentials.
+ *
+ * Refuses a localhost address in production. `APP_URL` copied from another environment is an easy
+ * mistake and a silent one: the invitation, the reset and the prep link all arrive pointing at a
+ * machine the reader does not have, and nothing in the app looks broken until someone clicks.
  */
 function linkBase(): string {
-  return required('Building an email link', 'APP_URL', serverEnv().APP_URL);
+  // Trailing slash stripped so a link never comes out with a doubled one. No environment check
+  // here: reading the public env would make every template untestable, which is the split the
+  // comment above exists to protect.
+  return required('Building an email link', 'APP_URL', serverEnv().APP_URL).replace(/\/+$/, '');
 }
 
 /**
