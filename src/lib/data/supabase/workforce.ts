@@ -30,7 +30,7 @@ export async function listWorkforce(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>> {
-  const profiles = await workforceProfiles(client);
+  const { profiles } = await workforceProfiles(client);
   if (profiles.length === 0) return [];
 
   const assignments = unwrap(
@@ -64,7 +64,15 @@ export async function listWorkforce(
  * Filtered here rather than in each caller, so the roster, the reports and the attendance marking
  * cannot disagree about who the workforce is.
  */
-async function workforceProfiles(client: Client): Promise<Array<Row<'profiles'>>> {
+/**
+ * The workforce, with the ids of those who also hold the admin role.
+ *
+ * Every role is already fetched here to filter Super Admins out of the list, so reporting who is an
+ * admin costs nothing extra — the alternative was a second query per row, or per screen.
+ */
+async function workforceProfiles(
+  client: Client,
+): Promise<{ profiles: Array<Row<'profiles'>>; adminIds: Set<Uuid> }> {
   const rows = unwrap(
     await client
       .from('profiles')
@@ -74,12 +82,31 @@ async function workforceProfiles(client: Client): Promise<Array<Row<'profiles'>>
     'Loading the workforce',
   );
 
-  return rows.filter(
-    (row) =>
-      !embedded<Array<{ role: string }>>(row.all_roles).some(
-        (entry) => entry.role === 'super_admin',
-      ),
-  ) as Array<Row<'profiles'>>;
+  const rolesOf = (row: (typeof rows)[number]): string[] =>
+    embedded<Array<{ role: string }>>(row.all_roles).map((entry) => entry.role);
+
+  const kept = rows.filter((row) => !rolesOf(row).includes('super_admin'));
+
+  return {
+    profiles: kept as Array<Row<'profiles'>>,
+    adminIds: new Set(
+      kept.filter((row) => rolesOf(row).includes('admin')).map((row) => row.id as Uuid),
+    ),
+  };
+}
+
+/** Whether one profile holds the Super Admin role. */
+async function isSuperAdmin(client: Client, profileId: Uuid): Promise<boolean> {
+  const rows = unwrap(
+    await client
+      .from('profile_roles')
+      .select('role')
+      .eq('profile_id', profileId)
+      .eq('role', 'super_admin'),
+    'Checking the roles',
+  );
+
+  return rows.length > 0;
 }
 
 export async function getProfile(client: Client, profileId: Uuid): Promise<Profile | null> {
@@ -94,7 +121,7 @@ export async function listWorkforceRows(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<WorkforceRow[]> {
-  const profiles = await workforceProfiles(client);
+  const { profiles, adminIds } = await workforceProfiles(client);
   if (profiles.length === 0) return [];
 
   const profileIds = profiles.map((row) => row.id);
@@ -161,6 +188,7 @@ export async function listWorkforceRows(
           assignment === undefined
             ? null
             : embedded<{ name: string }>(assignment.classes).name,
+        isAdmin: adminIds.has(profile.id),
         standing:
           standings.get(profile.id) ??
           { profileId: profile.id, allowance: 0, used: 0, remaining: 0, isExempt: false },
@@ -292,6 +320,15 @@ export async function assignToClass(
   classId: Uuid,
   position: ClassPosition,
 ): Promise<ClassAssignment> {
+  // Enforced here, not only by leaving them off the pick lists. A Super Admin administers the
+  // school rather than teaching in it, and a rule that lives in a filter is a rule any other
+  // caller can miss.
+  if (await isSuperAdmin(client, profileId)) {
+    throw new Error(
+      'A Super Admin administers the school rather than teaching in it, so they cannot be assigned to a class.',
+    );
+  }
+
   const schoolYearId = await requireActiveYearId(client);
 
   const row = unwrap(

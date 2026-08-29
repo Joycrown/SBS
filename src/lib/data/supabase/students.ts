@@ -9,6 +9,7 @@ import type {
 } from '@/lib/data/types';
 import type {
   ClassSessionSummary,
+  ContactMatch,
   CreateStudentInput,
   Paginated,
   QuarterClassSummary,
@@ -688,4 +689,46 @@ export async function listClassSessionSummaries(
       ];
     })
     .sort((a, b) => b.session.sessionDate.localeCompare(a.session.sessionDate));
+}
+
+/**
+ * Students and visitors already holding a phone or email being entered for someone new.
+ *
+ * Runs through a SECURITY DEFINER function rather than querying the tables: a teacher only sees
+ * their own class under RLS, so a direct query would miss a match in another class and report no
+ * duplicates when there is one.
+ */
+export async function findContactMatches(
+  client: Client,
+  input: {
+    phone?: string | null;
+    email?: string | null;
+    excludeStudentId?: Uuid;
+    excludeVisitorId?: Uuid;
+  },
+): Promise<ContactMatch[]> {
+  const phone = input.phone?.trim() ?? '';
+  const email = input.email?.trim() ?? '';
+  // Nothing to match on: most students have neither detail recorded, and asking would cost a round
+  // trip to be told so.
+  if (phone === '' && email === '') return [];
+
+  const { data, error } = await client.rpc('find_contact_matches', {
+    p_phone: phone === '' ? null : phone,
+    p_email: email === '' ? null : email,
+    p_exclude_student: input.excludeStudentId ?? null,
+    p_exclude_visitor: input.excludeVisitorId ?? null,
+  });
+
+  if (error !== null) throw new RepositoryError('Checking for a duplicate', error);
+
+  return embedded<
+    Array<{ kind: string; id: string; full_name: string; field: string; class_name: string | null }>
+  >(data).map((row) => ({
+    kind: row.kind === 'visitor' ? 'visitor' : 'student',
+    id: row.id,
+    fullName: row.full_name,
+    field: row.field === 'phone' ? 'phone' : 'email',
+    className: row.class_name,
+  }));
 }

@@ -746,6 +746,22 @@ export type Database = {
     Views: Record<never, never>;
     Functions: {
       current_profile_id: { Args: never; Returns: string };
+      find_contact_matches: {
+        Args: {
+          p_phone: string | null;
+          p_email: string | null;
+          p_exclude_student: string | null;
+          p_exclude_visitor: string | null;
+        };
+        Returns: Array<{
+          kind: string;
+          id: string;
+          full_name: string;
+          field: string;
+          class_name: string | null;
+        }>;
+      };
+      has_open_enrollment: { Args: { p_student_id: string }; Returns: boolean };
       is_super_admin: { Args: never; Returns: boolean };
       log_field_change: {
         Args: {

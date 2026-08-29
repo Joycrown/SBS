@@ -343,6 +343,7 @@ export function RosterScreen({
         categoryCode={state.context.category.code}
         className={state.context.class.name}
         onClose={() => setAdding(false)}
+        onCheckDuplicates={(input) => repository.findContactMatches(input)}
         onCreate={async (input) => {
           const student = await repository.createStudent(input, classId);
           notify('success', `${student.fullName} enrolled as ${student.studentCode}`);

@@ -1,0 +1,11 @@
+full_name,phone,email,gender,always_remote,class,position
+,08031000201,no.name@example.com,female,no,Adults A,teacher
+Missing Phone,,missing.phone@example.com,male,no,,
+Missing Email,08031000203,,female,no,,
+Bad Phone,12345,bad.phone@example.com,male,no,,
+Bad Email,08031000205,not-an-email,female,no,,
+Unknown Class,08031000206,unknown.class@example.com,male,no,Nursery Z,teacher
+Bad Position,08031000207,bad.position@example.com,female,no,Adults A,headmaster
+Duplicate In File,08031000208,dup.one@example.com,male,no,,
+Duplicate In File Again,08031000208,dup.two@example.com,female,no,,
+Already Registered,08146874760,already@example.com,male,no,,

@@ -31,8 +31,35 @@ export function isSendable(address: string, production: boolean): boolean {
   return STAGING_ALLOWLIST.test(address.trim());
 }
 
+/**
+ * Where a message should actually go.
+ *
+ * Outside production, `DEV_EMAIL_OVERRIDE` redirects every message to one inbox instead of dropping
+ * it. That makes a staging invitation or password reset testable end to end without weakening the
+ * allowlist, which exists so a staging run cannot reach a real worker.
+ *
+ * Null means send nowhere — the recipient is neither allowlisted nor redirected.
+ */
+export function routeRecipient(
+  address: string,
+  production: boolean,
+  override: string | undefined,
+): string | null {
+  if (production) return address;
+
+  const redirect = override?.trim() ?? '';
+  if (redirect !== '') return redirect;
+
+  return isSendable(address, false) ? address : null;
+}
+
+/** The environment-reading edge, kept apart so the rule above stays testable. */
+export function resolveRecipient(address: string): string | null {
+  return routeRecipient(address, isProduction(), serverEnv().DEV_EMAIL_OVERRIDE);
+}
+
 export function canSendTo(address: string): boolean {
-  return isSendable(address, isProduction());
+  return resolveRecipient(address) !== null;
 }
 
 /**

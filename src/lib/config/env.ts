@@ -23,6 +23,11 @@ const serverSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().optional(),
   EMAIL_REPLY_TO: z.string().optional(),
+  /**
+   * Outside production, redirects every message to this address instead of dropping the ones that
+   * are not allowlisted. Ignored in production, where mail must reach the person it names.
+   */
+  DEV_EMAIL_OVERRIDE: z.string().optional(),
   APP_URL: z.string().url().optional(),
   CRON_SECRET: z.string().optional(),
 });

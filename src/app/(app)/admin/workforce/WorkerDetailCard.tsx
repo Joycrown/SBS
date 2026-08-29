@@ -195,9 +195,16 @@ export function WorkerDetailCard({
         />
       </div>
 
-      <div className="border-t border-slate-100 px-4 pt-1">
+      <div className="border-t border-slate-100 px-4 pt-4">
+        {/* Its own heading, and the role named rather than only described. Labelled solely by its
+            effect, this read as another attendance setting and was missed by the person looking
+            for how to make someone an administrator. */}
+        <div className="mb-1 flex items-center gap-2">
+          <p className="label-micro">Administrator role</p>
+          {roles.includes('admin') ? <Badge tone="primary">Admin</Badge> : null}
+        </div>
         <Checkbox
-          label="Can mark workforce attendance"
+          label="Make an admin — can mark workforce attendance"
           hint="Gives them one screen, Attendance, for marking Thursday prep and Sunday teaching. Nothing else — no students, classes or school year."
           checked={roles.includes('admin')}
           disabled={isSavingRole}

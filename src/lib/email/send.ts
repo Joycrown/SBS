@@ -1,4 +1,4 @@
-import { canSendTo, emailConfig } from './config';
+import { emailConfig, resolveRecipient } from './config';
 
 export interface EmailMessage {
   to: string;
@@ -20,10 +20,11 @@ const RESEND_ENDPOINT = 'https://api.resend.com/emails';
  * that has already written its rows.
  */
 export async function sendEmail(message: EmailMessage): Promise<SendOutcome> {
-  if (!canSendTo(message.to)) {
+  const recipient = resolveRecipient(message.to);
+  if (recipient === null) {
     return {
       status: 'skipped',
-      reason: `${message.to} is not on the allowlist for this environment`,
+      reason: `${message.to} is not on the allowlist for this environment. Set DEV_EMAIL_OVERRIDE to receive it yourself instead.`,
     };
   }
 
@@ -46,8 +47,11 @@ export async function sendEmail(message: EmailMessage): Promise<SendOutcome> {
       },
       body: JSON.stringify({
         from: config.from,
-        to: [message.to],
-        subject: message.subject,
+        to: [recipient],
+        // Says who it was really for when redirected, so a test inbox full of letters addressed to
+        // other people is still readable.
+        subject:
+          recipient === message.to ? message.subject : `[${message.to}] ${message.subject}`,
         html: message.html,
         text: message.text,
         ...(config.replyTo === undefined ? {} : { reply_to: config.replyTo }),

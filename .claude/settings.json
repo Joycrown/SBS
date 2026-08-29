@@ -40,7 +40,8 @@
       "Read(//c/Users/USER/AppData/Local/Temp/shots/**)",
       "Read(//c/Joycrown/EGC2025/**)",
       "Edit(//c/Joycrown/SBS/**)",
-      "Write(//c/Joycrown/SBS/**)"
+      "Write(//c/Joycrown/SBS/**)",
+      "Bash(node -e ' *)"
     ],
     "deny": [
       "Bash(git push:*)",

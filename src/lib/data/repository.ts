@@ -165,6 +165,11 @@ export interface WorkforceRow {
   profile: Profile;
   assignment: ClassAssignment | null;
   className: string | null;
+  /**
+   * Holds the admin role, so the roster shows who can mark attendance without opening each card.
+   * Free to include: the roles are already fetched to filter Super Admins out of this list.
+   */
+  isAdmin: boolean;
   standing: WorkerPrepStanding;
   prepAttendedCount: number;
   prepSessionCount: number;
@@ -389,6 +394,22 @@ export interface Paginated<T> {
   total: number;
 }
 
+/**
+ * Someone already holding a phone or email being entered for a new person.
+ *
+ * A warning rather than a refusal: siblings share a guardian's number and a married couple may
+ * share an address, so a match is a question worth asking, not an error.
+ */
+export interface ContactMatch {
+  kind: 'student' | 'visitor';
+  id: Uuid;
+  fullName: string;
+  /** Which field collided, so the warning can name it. */
+  field: 'phone' | 'email';
+  /** Their class, when they have one, so the reader can tell people apart. */
+  className: string | null;
+}
+
 export interface SessionUser {
   profile: Profile;
   roles: AppRole[];
@@ -493,6 +514,16 @@ export interface Repository {
   listRosterChanges(classId: Uuid): Promise<RosterChange[]>;
   removeFromClass(studentId: Uuid, classId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
 
+  /**
+   * Students and visitors already holding either contact detail, so a duplicate can be questioned
+   * before it is created. Empty strings and nulls match nobody.
+   */
+  findContactMatches(input: {
+    phone?: string | null;
+    email?: string | null;
+    excludeStudentId?: Uuid;
+    excludeVisitorId?: Uuid;
+  }): Promise<ContactMatch[]>;
   listStudents(query: StudentQuery): Promise<Paginated<Student>>;
   getStudent(studentId: Uuid): Promise<Student | null>;
   getStudentDetail(studentId: Uuid): Promise<StudentDetail | null>;

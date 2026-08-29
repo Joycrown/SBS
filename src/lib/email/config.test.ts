@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSendable } from './config';
+import { isSendable, routeRecipient } from './config';
 
 const STAGING = false;
 const PRODUCTION = true;
@@ -40,5 +40,36 @@ describe('isSendable in production', () => {
   it('allows any address', () => {
     expect(isSendable('grace.adeyemi@gmail.com', PRODUCTION)).toBe(true);
     expect(isSendable('worker@example.org', PRODUCTION)).toBe(true);
+  });
+});
+
+describe('routeRecipient', () => {
+  const STAGING_ENV = false;
+  const NO_OVERRIDE = undefined;
+
+  it('sends nowhere when a real address is neither allowlisted nor redirected', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, NO_OVERRIDE)).toBeNull();
+  });
+
+  it('redirects a blocked address to the override rather than dropping it', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, 'dev@example.org')).toBe(
+      'dev@example.org',
+    );
+  });
+
+  it('redirects allowlisted addresses too, so one inbox receives the whole run', () => {
+    expect(routeRecipient('worker@example.org', STAGING_ENV, 'dev@example.org')).toBe(
+      'dev@example.org',
+    );
+  });
+
+  it('ignores an override that is only whitespace', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, '   ')).toBeNull();
+  });
+
+  it('never redirects in production, where mail must reach the person it names', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', PRODUCTION, 'dev@example.org')).toBe(
+      'grace.adeyemi@gmail.com',
+    );
   });
 });

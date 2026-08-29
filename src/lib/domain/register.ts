@@ -34,6 +34,20 @@ export function isRecorded(row: RegisterRowState): boolean {
   return row.attendance !== null;
 }
 
+/**
+ * Visitors who turned up, counted separately from the class.
+ *
+ * Deliberately not folded into `totals`: present, late and absent describe the enrolled roster, and
+ * the class average is the mean of enrolled students' scores. A visitor is not on the roster, so
+ * counting one as present would inflate attendance against a denominator they are not part of, and
+ * their score would move an average that is meant to describe the class.
+ *
+ * Late counts as attended, matching how attendance reads everywhere else in the app.
+ */
+export function visitorsPresent(rows: readonly RegisterRowState[]): number {
+  return rows.filter((row) => row.attendance === 'present' || row.attendance === 'late').length;
+}
+
 export function totals(rows: readonly RegisterRowState[]): RegisterTotals {
   const counts = { present: 0, late: 0, absent: 0 };
   let scoreSum = 0;

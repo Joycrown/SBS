@@ -4,6 +4,7 @@ export { Button, type ButtonProps, type ButtonSize, type ButtonVariant } from '.
 export { Card, CardBody, CardFooter, CardHeader } from './Card';
 export { Checkbox } from './Checkbox';
 export { ChipGroup, type ChipOption, type ChipTone } from './ChipGroup';
+export { DuplicateWarning } from './DuplicateWarning';
 export { EmptyState, Skeleton, Spinner } from './Feedback';
 export { Field } from './Field';
 export { Input, Select, Textarea } from './Input';

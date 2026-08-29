@@ -36,6 +36,7 @@ export function NewStudentFlow({ isOpen, classes, onClose, onCreated }: NewStude
         categoryCode={chosen.category.code}
         className={chosen.class.name}
         onClose={close}
+        onCheckDuplicates={(input) => getRepository().findContactMatches(input)}
         onCreate={async (input) => {
           const student = await getRepository().createStudent(input, chosen.class.id);
           notify('success', `${student.fullName} enrolled as ${student.studentCode}`);

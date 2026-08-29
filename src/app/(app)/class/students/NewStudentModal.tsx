@@ -1,10 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Field, Input, Modal, Select, Textarea } from '@/components/ui';
-import type { CreateStudentInput } from '@/lib/data/repository';
+import { Button, DuplicateWarning, Field, Input, Modal, Select, Textarea } from '@/components/ui';
+import type { ContactMatch, CreateStudentInput } from '@/lib/data/repository';
 import type { CategoryCode, Gender } from '@/lib/data/types';
-import { formatPhone, isValidPhone } from '@/lib/domain/credentials';
+import { formatPhone, isValidPhone, normalisePhone } from '@/lib/domain/credentials';
+import { saveFailureMessage } from '@/lib/utils/errorMessage';
 
 const MONTHS = [
   'January',
@@ -27,6 +28,8 @@ export interface NewStudentModalProps {
   className: string;
   onClose: () => void;
   onCreate: (input: CreateStudentInput) => Promise<void>;
+  /** Anyone already holding these details, so a duplicate can be questioned before it is made. */
+  onCheckDuplicates: (input: { phone: string | null; email: string | null }) => Promise<ContactMatch[]>;
 }
 
 const EMPTY = {
@@ -49,16 +52,32 @@ export function NewStudentModal({
   className,
   onClose,
   onCreate,
+  onCheckDuplicates,
 }: NewStudentModalProps) {
   const [draft, setDraft] = useState(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setSaving] = useState(false);
+  const [matches, setMatches] = useState<ContactMatch[]>([]);
+  /** Set once the warning has been shown, so the next press is the confirmation. */
+  const [isConfirming, setConfirming] = useState(false);
 
   const minor = categoryCode === 'children' || categoryCode === 'teenagers';
+
+  /**
+   * Editing a contact detail retracts the warning it produced: the answer given was about the old
+   * value, and letting it stand would save a number nobody had checked.
+   */
+  function editContact(patch: Partial<typeof EMPTY>): void {
+    setDraft({ ...draft, ...patch });
+    setMatches([]);
+    setConfirming(false);
+  }
 
   function close(): void {
     setDraft(EMPTY);
     setError(null);
+    setMatches([]);
+    setConfirming(false);
     onClose();
   }
 
@@ -84,6 +103,19 @@ export function NewStudentModal({
       return;
     }
 
+    const phone = storedPhone(draft.phone);
+    const email = nullable(draft.email);
+
+    // Asked once. A second press with the same details is the answer to the warning, so it saves.
+    if (!isConfirming) {
+      const found = await onCheckDuplicates({ phone, email });
+      if (found.length > 0) {
+        setMatches(found);
+        setConfirming(true);
+        return;
+      }
+    }
+
     setError(null);
     setSaving(true);
     try {
@@ -94,17 +126,22 @@ export function NewStudentModal({
         dobDay: draft.dobDay === '' ? null : Number(draft.dobDay),
         dobMonth: draft.dobMonth === '' ? null : Number(draft.dobMonth),
         dobYear: draft.dobYear === '' ? null : Number(draft.dobYear),
-        phone: nullable(draft.phone),
-        email: nullable(draft.email),
+        // Normalised, not as typed: formatPhone adds spaces for readability while typing, and
+        // storing those would make the same number unmatchable against a worker's.
+        phone,
+        email,
         address: nullable(draft.address),
         occupation: minor ? null : nullable(draft.occupation),
         guardianName: minor ? nullable(draft.guardianName) : null,
-        guardianPhone: minor ? nullable(draft.guardianPhone) : null,
+        guardianPhone: minor ? storedPhone(draft.guardianPhone) : null,
       });
       setDraft(EMPTY);
       onClose();
-    } catch {
-      setError('Could not create that student');
+    } catch (failure) {
+      // The repository's errors are already worded for a workforce member — "That phone number is
+      // already in use", not a constraint name. Swallowing them left every failure looking the
+      // same and gave nobody anything to act on.
+      setError(saveFailureMessage(failure, 'create that student'));
     } finally {
       setSaving(false);
     }
@@ -123,13 +160,15 @@ export function NewStudentModal({
             Cancel
           </Button>
           <Button size="sm" isLoading={isSaving} onClick={() => void handleSubmit()}>
-            Create and enrol
+            {isConfirming ? 'Add anyway' : 'Create and enrol'}
           </Button>
         </>
       }
     >
       <div className="space-y-3">
         {error === null ? null : <p className="text-sm text-danger">{error}</p>}
+
+        <DuplicateWarning matches={matches} noun="student" />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Full name" required>
@@ -190,14 +229,14 @@ export function NewStudentModal({
             <Input
               inputMode="tel"
               value={draft.phone}
-              onChange={(event) => setDraft({ ...draft, phone: formatPhone(event.target.value) })}
+              onChange={(event) => editContact({ phone: formatPhone(event.target.value) })}
             />
           </Field>
           <Field label="Email" hint="Optional">
             <Input
               type="email"
               value={draft.email}
-              onChange={(event) => setDraft({ ...draft, email: event.target.value })}
+              onChange={(event) => editContact({ email: event.target.value })}
             />
           </Field>
         </div>
@@ -244,4 +283,14 @@ export function NewStudentModal({
 function nullable(value: string): string | null {
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
+}
+
+/**
+ * A phone as it should be stored: digits only, or null.
+ *
+ * Checked after normalising, not before. Text with no digits in it normalises to an empty string,
+ * and storing that would put a value in the column that is not a number and not absent either.
+ */
+function storedPhone(value: string): string | null {
+  return nullable(normalisePhone(value));
 }

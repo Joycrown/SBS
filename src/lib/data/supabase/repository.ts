@@ -138,6 +138,9 @@ export class SupabaseRepository implements Repository {
   removeFromClass: Repository['removeFromClass'] = (studentId, classId, reason) =>
     students.removeFromClass(this.client, studentId, classId, reason);
 
+  findContactMatches: Repository['findContactMatches'] = (input) =>
+    students.findContactMatches(this.client, input);
+
   listStudents: Repository['listStudents'] = (query) => students.listStudents(this.client, query);
 
   getStudent: Repository['getStudent'] = (studentId) => students.getStudent(this.client, studentId);

@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Field, Input, Modal, Select, Textarea } from '@/components/ui';
-import type { CreateVisitorInput } from '@/lib/data/repository';
+import { Button, DuplicateWarning, Field, Input, Modal, Select, Textarea } from '@/components/ui';
+import type { ContactMatch, CreateVisitorInput } from '@/lib/data/repository';
 import type { Gender, Uuid } from '@/lib/data/types';
-import { formatPhone, isValidPhone } from '@/lib/domain/credentials';
+import { formatPhone, isValidPhone, normalisePhone } from '@/lib/domain/credentials';
 
 const HEARD_FROM_OPTIONS = [
   'Invited by a member',
@@ -20,6 +20,8 @@ export interface VisitorModalProps {
   classSessionId: Uuid;
   onClose: () => void;
   onSave: (input: CreateVisitorInput) => Promise<void>;
+  /** Anyone already holding these details, so a duplicate can be questioned before it is made. */
+  onCheckDuplicates: (input: { phone: string | null; email: string | null }) => Promise<ContactMatch[]>;
 }
 
 export function VisitorModal({
@@ -28,6 +30,7 @@ export function VisitorModal({
   classSessionId,
   onClose,
   onSave,
+  onCheckDuplicates,
 }: VisitorModalProps) {
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
@@ -39,6 +42,9 @@ export function VisitorModal({
   const [error, setError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [isSaving, setSaving] = useState(false);
+  const [matches, setMatches] = useState<ContactMatch[]>([]);
+  /** Set once the warning has been shown, so the next press is the confirmation. */
+  const [isConfirming, setConfirming] = useState(false);
 
   function reset(): void {
     setFullName('');
@@ -50,6 +56,8 @@ export function VisitorModal({
     setInvitedBy('');
     setError(null);
     setPhoneError(null);
+    setMatches([]);
+    setConfirming(false);
   }
 
   async function handleSubmit(event: React.FormEvent): Promise<void> {
@@ -66,6 +74,20 @@ export function VisitorModal({
       return;
     }
 
+    // Normalised, so the same number is comparable against a student's or a worker's.
+    const storedPhone = normalisePhone(phone).trim() === '' ? null : normalisePhone(phone);
+    const storedEmail = email.trim() === '' ? null : email.trim();
+
+    // Asked once. A second press with the same details answers the warning and saves.
+    if (!isConfirming) {
+      const found = await onCheckDuplicates({ phone: storedPhone, email: storedEmail });
+      if (found.length > 0) {
+        setMatches(found);
+        setConfirming(true);
+        return;
+      }
+    }
+
     setError(null);
     setPhoneError(null);
     setSaving(true);
@@ -75,8 +97,8 @@ export function VisitorModal({
         classId,
         classSessionId,
         fullName: fullName.trim(),
-        phone: phone.trim() === '' ? null : phone.trim(),
-        email: email.trim() === '' ? null : email.trim(),
+        phone: storedPhone,
+        email: storedEmail,
         address: address.trim() === '' ? null : address.trim(),
         gender: gender === '' ? null : (gender as Gender),
         heardFrom: heardFrom === '' ? null : heardFrom,
@@ -113,12 +135,14 @@ export function VisitorModal({
             Cancel
           </Button>
           <Button size="sm" isLoading={isSaving} onClick={(event) => void handleSubmit(event)}>
-            Save visitor
+            {isConfirming ? 'Add anyway' : 'Save visitor'}
           </Button>
         </>
       }
     >
       <form onSubmit={(event) => void handleSubmit(event)} noValidate className="space-y-3">
+        <DuplicateWarning matches={matches} noun="visitor" />
+
         <Field label="Full name" required error={error ?? undefined}>
           <Input
             name="fullName"
@@ -141,6 +165,9 @@ export function VisitorModal({
               onChange={(event) => {
                 setPhone(formatPhone(event.target.value));
                 setPhoneError(null);
+                // The warning answered was about the old number, so it is retracted.
+                setMatches([]);
+                setConfirming(false);
               }}
             />
           </Field>
@@ -159,7 +186,11 @@ export function VisitorModal({
             name="email"
             type="email"
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={(event) => {
+              setEmail(event.target.value);
+              setMatches([]);
+              setConfirming(false);
+            }}
           />
         </Field>
 

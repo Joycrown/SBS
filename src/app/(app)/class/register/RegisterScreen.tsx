@@ -18,7 +18,13 @@ import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage
 import { TODAY } from '@/lib/domain/clock';
 import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
 import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
-import { formatNaira, markAllPresent, totals, type RegisterRowState } from '@/lib/domain/register';
+import {
+  formatNaira,
+  markAllPresent,
+  totals,
+  visitorsPresent,
+  type RegisterRowState,
+} from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { ACCESS_MESSAGE, closesOn, daysRemaining, sessionAccess } from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
@@ -262,6 +268,10 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   // Visitor marks are kept out of the class summary: they are not enrolled, so they must not
   // move class averages or prize rankings.
   const summary = useMemo(() => (state === null ? null : totals(state.rows)), [state]);
+  const visitorCount = useMemo(
+    () => (state === null ? 0 : visitorsPresent(state.visitorRows)),
+    [state],
+  );
   const access = state === null ? 'editable' : sessionAccess(state.session.sessionDate, TODAY);
   const isLocked = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
   // Workforce lose write access once the seven-day window closes; Super Admin edits from the
@@ -338,6 +348,14 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
             <Badge tone="success">{summary.present} present</Badge>
             <Badge tone="warning">{summary.late} late</Badge>
             <Badge tone="danger">{summary.absent} absent</Badge>
+            {/* Visitors sit apart from present/late/absent: those describe the enrolled roster, and
+                a visitor is not on it. Shown only when some attended, so a normal Sunday is not
+                cluttered by a zero. */}
+            {visitorCount > 0 ? (
+              <Badge tone="primary">
+                {visitorCount} {visitorCount === 1 ? 'visitor' : 'visitors'}
+              </Badge>
+            ) : null}
             {summary.unrecorded > 0 ? <Badge>{summary.unrecorded} unrecorded</Badge> : null}
           </div>
 
@@ -403,6 +421,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         classId={classId}
         classSessionId={state.session.id}
         onClose={() => setVisitorModalOpen(false)}
+        onCheckDuplicates={(input) => repository.findContactMatches(input)}
         onSave={async (input) => {
           await repository.addVisitor(input);
           notify('success', 'Visitor recorded');

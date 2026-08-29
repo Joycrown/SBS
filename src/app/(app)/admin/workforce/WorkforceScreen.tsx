@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Mic, Upload, UserPlus, Users } from 'lucide-react';
+import { Mic, ShieldCheck, Upload, UserPlus, Users } from 'lucide-react';
 import {
   Avatar,
   Badge,
@@ -201,6 +201,13 @@ export function WorkforceScreen() {
                         </span>
                         {row.profile.isAlwaysRemote ? (
                           <Mic aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary" />
+                        ) : null}
+                        {/* Who can mark attendance, visible without opening every card. */}
+                        {row.isAdmin ? (
+                          <ShieldCheck
+                            aria-label="Admin"
+                            className="h-3.5 w-3.5 shrink-0 text-primary"
+                          />
                         ) : null}
                       </span>
                       <span className="block truncate text-xs text-slate-400">
