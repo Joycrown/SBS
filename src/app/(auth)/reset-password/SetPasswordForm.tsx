@@ -25,41 +25,54 @@ export function SetPasswordForm() {
   const [isSubmitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    let settled = false;
-    const client = browserClient();
+    let cancelled = false;
 
-    /*
-     * Waits for the session rather than asking once.
-     *
-     * `detectSessionInUrl` reads the fragment asynchronously, so calling getSession() on mount
-     * races that work and usually loses — which reported a perfectly good link as expired. The
-     * listener fires once the tokens have been exchanged; getSession() below still covers the case
-     * where that happened before this effect ran.
-     */
-    const { data: subscription } = client.auth.onAuthStateChange((_event, session) => {
-      if (settled || session === null) return;
-      settled = true;
-      setState('ready');
-    });
+    void (async () => {
+      const client = browserClient();
 
-    void client.auth.getSession().then(({ data }) => {
-      if (settled || data.session === null) return;
-      settled = true;
-      setState('ready');
-    });
+      /*
+       * The tokens are taken from the fragment by hand.
+       *
+       * `@supabase/ssr` hardcodes `flowType: "pkce"` after spreading the caller's options, so it
+       * cannot be turned off. A PKCE client looks for `?code=` in the query and ignores fragment
+       * tokens entirely — but a recovery link from `generateLink` is an implicit-flow link, which
+       * puts `access_token` and `refresh_token` in the fragment. So `detectSessionInUrl` was on,
+       * the fragment was right, and no session was ever created: the link looked expired when it
+       * was perfectly good.
+       *
+       * setSession stores them the same way any other sign-in would, so updateUser below is
+       * authenticated as the person the link was sent to.
+       */
+      const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const accessToken = fragment.get('access_token');
+      const refreshToken = fragment.get('refresh_token');
 
-    // Nothing arrived in time, so the link carried no usable session: expired, already used, or
-    // opened without one. Long enough that a slow exchange is not mistaken for a dead link.
-    const timeout = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      setState('invalid');
-    }, 5000);
+      if (accessToken !== null && refreshToken !== null) {
+        const { error: failure } = await client.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+
+        if (cancelled) return;
+        if (failure === null) {
+          // Clears the tokens from the address bar once they are stored, so a shared or
+          // bookmarked URL no longer carries a working credential.
+          window.history.replaceState(null, '', window.location.pathname);
+          setState('ready');
+          return;
+        }
+      }
+
+      // No tokens in the fragment, or they were refused: expired, already used, or opened without
+      // a link. An existing session still counts — someone signed in may change their password.
+      const { data } = await client.auth.getSession();
+      if (cancelled) return;
+
+      setState(data.session === null ? 'invalid' : 'ready');
+    })();
 
     return () => {
-      settled = true;
-      clearTimeout(timeout);
-      subscription.subscription.unsubscribe();
+      cancelled = true;
     };
   }, []);
 
