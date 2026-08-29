@@ -25,18 +25,41 @@ export function SetPasswordForm() {
   const [isSubmitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
+    let settled = false;
+    const client = browserClient();
 
-    void (async () => {
-      const client = browserClient();
-      const { data } = await client.auth.getSession();
-      if (cancelled) return;
+    /*
+     * Waits for the session rather than asking once.
+     *
+     * `detectSessionInUrl` reads the fragment asynchronously, so calling getSession() on mount
+     * races that work and usually loses — which reported a perfectly good link as expired. The
+     * listener fires once the tokens have been exchanged; getSession() below still covers the case
+     * where that happened before this effect ran.
+     */
+    const { data: subscription } = client.auth.onAuthStateChange((_event, session) => {
+      if (settled || session === null) return;
+      settled = true;
+      setState('ready');
+    });
 
-      setState(data.session === null ? 'invalid' : 'ready');
-    })();
+    void client.auth.getSession().then(({ data }) => {
+      if (settled || data.session === null) return;
+      settled = true;
+      setState('ready');
+    });
+
+    // Nothing arrived in time, so the link carried no usable session: expired, already used, or
+    // opened without one. Long enough that a slow exchange is not mistaken for a dead link.
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setState('invalid');
+    }, 5000);
 
     return () => {
-      cancelled = true;
+      settled = true;
+      clearTimeout(timeout);
+      subscription.subscription.unsubscribe();
     };
   }, []);
 
