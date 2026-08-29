@@ -27,8 +27,16 @@ export async function runCron(job: string): Promise<Response> {
   });
 
   const body = await response.text();
-  // Logged either way: a scheduled job nobody watches is only visible through what it leaves behind.
-  console.log(`${job}: HTTP ${response.status} ${body.slice(0, 500)}`);
+  const summary = `${job}: HTTP ${response.status} ${body.slice(0, 500)}`;
+
+  /*
+   * Reported either way: a scheduled job nobody watches is only visible through what it leaves
+   * behind. A failed run is an error because someone should act on it; a successful one is routine,
+   * and `warn` keeps it in the function log without pretending anything is wrong. Neither is
+   * `console.log`, which the lint rule disallows precisely so that logging is a deliberate choice.
+   */
+  if (response.ok) console.warn(summary);
+  else console.error(summary);
 
   return new Response(body, { status: response.status });
 }

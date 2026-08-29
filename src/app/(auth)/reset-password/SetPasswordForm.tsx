@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Button, Field, PasswordInput, PasswordRules, Spinner } from '@/components/ui';
@@ -23,6 +23,8 @@ export function SetPasswordForm() {
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setSubmitting] = useState(false);
+  /** Held from the link until the password is saved, so a lost session can be re-established. */
+  const recoveryTokens = useRef<{ accessToken: string; refreshToken: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,6 +50,17 @@ export function SetPasswordForm() {
       const refreshToken = fragment.get('refresh_token');
 
       if (accessToken !== null && refreshToken !== null) {
+        /*
+         * Kept until the password is actually saved.
+         *
+         * The recovery token is single-use: presenting it starts a session and spends the link. If
+         * setSession succeeded and the page were then reloaded — or the tokens cleared from the URL
+         * before the new password was stored — the link would be gone with the old password still
+         * in place, and the account locked out of both. Holding them here means `save` can retry
+         * with the same token rather than depending on a session that may have been dropped.
+         */
+        recoveryTokens.current = { accessToken, refreshToken };
+
         const { error: failure } = await client.auth.setSession({
           access_token: accessToken,
           refresh_token: refreshToken,
@@ -55,8 +68,8 @@ export function SetPasswordForm() {
 
         if (cancelled) return;
         if (failure === null) {
-          // Clears the tokens from the address bar once they are stored, so a shared or
-          // bookmarked URL no longer carries a working credential.
+          // Clears the tokens from the address bar once they are held, so a shared or bookmarked
+          // URL no longer carries a working credential.
           window.history.replaceState(null, '', window.location.pathname);
           setState('ready');
           return;
@@ -78,7 +91,26 @@ export function SetPasswordForm() {
 
   async function save(): Promise<void> {
     const client = browserClient();
-    const { error: failure } = await client.auth.updateUser({ password });
+    let { error: failure } = await client.auth.updateUser({ password });
+
+    /*
+     * One retry, re-establishing the session from the tokens held above.
+     *
+     * The session can be gone by the time this runs — the access token lasts an hour, another tab
+     * may have signed out, or the SDK may have dropped it. Without this the update fails, the
+     * recovery link has already been spent, and the account is left with neither the old password
+     * nor a new one. Retrying costs nothing when the session is healthy.
+     */
+    if (failure !== null && recoveryTokens.current !== null) {
+      const { error: restoreFailure } = await client.auth.setSession({
+        access_token: recoveryTokens.current.accessToken,
+        refresh_token: recoveryTokens.current.refreshToken,
+      });
+
+      if (restoreFailure === null) {
+        ({ error: failure } = await client.auth.updateUser({ password }));
+      }
+    }
 
     if (failure !== null) {
       // Supabase's auth messages are written for people — "New password should be different from
@@ -88,7 +120,9 @@ export function SetPasswordForm() {
       return;
     }
 
-    // Signed out deliberately: the next sign-in should use the new password.
+    // Signed out deliberately: the next sign-in should use the new password. The tokens are dropped
+    // only now, once the password is definitely stored.
+    recoveryTokens.current = null;
     await client.auth.signOut();
     setSubmitting(false);
     setState('done');

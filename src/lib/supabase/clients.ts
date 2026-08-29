@@ -40,8 +40,19 @@ export function browserClient(): SupabaseClient {
     auth: {
       autoRefreshToken: true,
       persistSession: true,
-      // Recovery links put their tokens in the URL fragment, which is how reset-password works.
-      detectSessionInUrl: true,
+      /*
+       * Off, deliberately.
+       *
+       * `@supabase/ssr` forces `flowType: "pkce"` after spreading these options, so it cannot be
+       * turned off. A PKCE client looks for `?code=` in the query and ignores fragment tokens — but
+       * a recovery link from `generateLink` is implicit-flow, carrying `access_token` in the
+       * fragment. Leaving detection on gave the SDK an initialization pass that raced the reset
+       * screen for the same fragment and could clear it before it was read, which is how a valid
+       * link ended up looking expired.
+       *
+       * SetPasswordForm reads the fragment and calls setSession itself, so nothing is lost.
+       */
+      detectSessionInUrl: false,
     },
   });
 }

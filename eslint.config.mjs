@@ -30,7 +30,10 @@ const eslintConfig = [
     rules: { 'no-console': 'off' },
   },
   {
-    ignores: ['.next/**', 'node_modules/**', 'next-env.d.ts'],
+    // `.next-*` as well as `.next`: NEXT_DIST_DIR lets a second build run alongside an editor's,
+    // and .gitignore already excludes those. Without this, linting locally reports hundreds of
+    // errors in generated output that CI never sees, which buries the one real failure.
+    ignores: ['.next/**', '.next-*/**', 'node_modules/**', 'next-env.d.ts'],
   },
 ];
 
