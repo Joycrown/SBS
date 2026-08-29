@@ -219,7 +219,11 @@ export function validateWorkerCsv(
       errors.push({
         lineNumber,
         column: 'phone',
-        message: `"${phoneRaw}" is not a valid Nigerian phone number`,
+        // Scientific notation is named for what it is: the number is unrecoverable from it, and
+        // "not a valid phone number" would send someone hunting for a typo that is not there.
+        message: /e[+-]?\d/i.test(phoneRaw)
+          ? `"${phoneRaw}" was saved as a number by the spreadsheet and the real digits are lost. Format the phone column as text and export again.`
+          : `"${phoneRaw}" is not a valid Nigerian phone number`,
       });
     }
 
@@ -395,7 +399,10 @@ export const WORKER_EXAMPLE_ROW =
  */
 export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]> = [
   ['full_name', 'Required. As it should appear on the roster.'],
-  ['phone', 'Required. 11 digits, Nigerian mobile — this is how they sign in.'],
+  [
+    'phone',
+    'Required. Nigerian mobile — this is how they sign in. A spreadsheet drops the leading zero, which is fine; format the column as text if it turns into 2.3E+12.',
+  ],
   ['email', 'Required. The invitation is sent here.'],
   ['gender', 'Optional. male or female.'],
   ['always_remote', 'Optional. yes if they attend prep online every week. Defaults to no.'],

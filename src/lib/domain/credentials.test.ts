@@ -110,3 +110,33 @@ describe('validateSignIn', () => {
     expect(validateSignIn('08030000001', '')).toBe('password_required');
   });
 });
+
+describe('phone numbers exported from a spreadsheet', () => {
+  // Excel reads a phone column as a number, so every leading zero is gone from the CSV it writes.
+  it('restores a zero the spreadsheet dropped', () => {
+    expect(isValidPhone('8031000101')).toBe(true);
+    expect(normalisePhone('8031000101')).toBe('08031000101');
+  });
+
+  it('accepts every network code without its zero', () => {
+    for (const digits of ['7031000101', '8031000101', '9031000101', '8131000101']) {
+      expect(isValidPhone(digits)).toBe(true);
+    }
+  });
+
+  it('refuses scientific notation rather than reading a different number from it', () => {
+    // 2.3480310001E+12 strips to 23480310001, which is 11 digits opening 234 and would normalise
+    // to a valid-looking number that is not the one anybody typed.
+    expect(isValidPhone('2.3480310001E+12')).toBe(false);
+    expect(isValidPhone('2.34803E+12')).toBe(false);
+  });
+
+  it('still refuses a number that is simply too short', () => {
+    expect(isValidPhone('803100010')).toBe(false);
+  });
+
+  it('still refuses an invalid network code, with or without the zero', () => {
+    expect(isValidPhone('06031000101')).toBe(false);
+    expect(isValidPhone('6031000101')).toBe(false);
+  });
+});
