@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { BookOpenCheck, Users } from 'lucide-react';
+import { BookOpenCheck, Plus, Users } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -11,21 +11,25 @@ import {
   EmptyState,
   Skeleton,
   Tabs,
+  useToast,
   type TabItem,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { ClassWithContext } from '@/lib/data/repository';
 import type { Category } from '@/lib/data/types';
+import { NewClassModal } from './NewClassModal';
 
 export function ClassesScreen() {
   const repository = useMemo(() => getRepository(), []);
+  const { notify } = useToast();
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [classes, setClasses] = useState<ClassWithContext[]>([]);
   const [active, setActive] = useState('all');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isBusy, setBusy] = useState(true);
+  const [isAdding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -90,8 +94,20 @@ export function ClassesScreen() {
 
   return (
     <div className="space-y-3">
-      <Card className="px-2">
-        <Tabs label="Filter by category" items={tabs} value={active} onChange={setActive} />
+      {/* The tablist scrolls its own overflow, so it needs room to do that rather than being
+          squeezed beside the button — otherwise its scrollbar shows up as stray arrows. */}
+      <Card className="flex items-center gap-2 px-2 py-1">
+        <Tabs
+          label="Filter by category"
+          items={tabs}
+          value={active}
+          onChange={setActive}
+          className="min-w-0 flex-1"
+        />
+        <Button className="shrink-0" onClick={() => setAdding(true)}>
+          <Plus aria-hidden className="h-4 w-4" />
+          Add class
+        </Button>
       </Card>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -155,9 +171,22 @@ export function ClassesScreen() {
             icon={<BookOpenCheck className="h-5 w-5" />}
             title="No classes in this category"
             description="Create a class for the active school year."
+            action={<Button onClick={() => setAdding(true)}>Add class</Button>}
           />
         </Card>
       ) : null}
+
+      <NewClassModal
+        isOpen={isAdding}
+        categories={categories}
+        {...(active === 'all' ? {} : { defaultCategoryId: active })}
+        onClose={() => setAdding(false)}
+        onCreate={async (input) => {
+          const created = await repository.createClass(input);
+          notify('success', `${created.name} added, with its Sundays ready`);
+          await load();
+        }}
+      />
     </div>
   );
 }

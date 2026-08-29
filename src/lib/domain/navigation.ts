@@ -140,19 +140,24 @@ export const NAV_ITEMS: readonly NavItem[] = [
     requiresClassAssignment: true,
   },
 
+  /*
+   * Everyone's own record, whatever else they do. An administrator still sits the Thursday prep
+   * class and still attends on Sunday, so their attendance is theirs to see — unlike "My class",
+   * which only means something to someone who teaches one.
+   */
   {
     href: '/me/attendance',
     label: 'My attendance',
     icon: 'attendance',
     section: 'personal',
-    roles: ['workforce'],
+    roles: ['super_admin', 'admin', 'workforce'],
   },
   {
     href: '/me/prep',
     label: 'Prep class',
     icon: 'prep',
     section: 'personal',
-    roles: ['workforce'],
+    roles: ['super_admin', 'admin', 'workforce'],
   },
 ];
 
@@ -163,15 +168,17 @@ export interface NavAudience {
 
 export function visibleNavItems({ roles, hasClassAssignment }: NavAudience): NavItem[] {
   /*
-   * A Super Admin administers the school rather than teaching in it: no class of their own, no
-   * Thursday prep, no attendance to look at. Their nav is the administration section only, even if
-   * the profile also carries the workforce role — otherwise a "My class" section would appear
-   * leading to screens that have nothing to show them.
+   * A Super Admin administers the school rather than teaching in it, so "My class" is hidden even
+   * when the profile also carries the workforce role and a stale assignment — those screens would
+   * have nothing to show them.
+   *
+   * Only that section. An administrator still sits Thursday prep and still attends on Sunday, so
+   * the personal section stays: their own attendance is as much theirs as anyone's.
    */
-  const isAdminOnly = roles.includes('super_admin');
+  const teachesNoClass = roles.includes('super_admin');
 
   return NAV_ITEMS.filter((item) => {
-    if (isAdminOnly && item.section !== 'administration') return false;
+    if (teachesNoClass && item.section === 'class') return false;
     if (!item.roles.some((role) => roles.includes(role))) return false;
     if (item.requiresClassAssignment === true && !hasClassAssignment) return false;
     return true;

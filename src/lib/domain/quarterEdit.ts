@@ -1,5 +1,5 @@
 import type { DateOnly } from '@/lib/data/types';
-import { addDays } from './calendar';
+import { addDays, isDateOnly, isSunday } from './calendar';
 import type { LessonCount } from './schoolYearPlan';
 
 /**
@@ -98,4 +98,47 @@ export function recalculateQuarters(input: RecalculateInput): RecalculatedQuarte
 /** The year ends when its last quarter does. */
 export function yearEndFrom(quarters: readonly RecalculatedQuarter[]): DateOnly | null {
   return quarters[quarters.length - 1]?.endsOn ?? null;
+}
+
+export interface StartDateEdit {
+  /** What the field currently holds, which may be empty or half-typed. */
+  entered: string;
+  /** The date the year is saved with. */
+  saved: DateOnly;
+}
+
+export interface StartDateVerdict {
+  /** Differs from the saved date, including while it is empty or being typed. */
+  changed: boolean;
+  /** Refusal to show beside the field, or null while it is untouched or valid. */
+  error: string | null;
+  /**
+   * Changed to a date the year could actually move to.
+   *
+   * Distinct from `changed`, which is true the moment someone clears the field: "" differs from
+   * the saved date. Anything that formats the new value or plans the calendar around it must use
+   * this, or it works on a date that does not exist.
+   */
+  usable: boolean;
+}
+
+/**
+ * Whether an edited first Sunday can be saved, and what to say if not.
+ *
+ * A year runs Sunday to Sunday, so any other weekday would put every lesson on the wrong day.
+ */
+export function judgeStartDate({ entered, saved }: StartDateEdit): StartDateVerdict {
+  const changed = entered !== saved;
+
+  // An empty field is on its way somewhere, not yet wrong: saying so as it is cleared would scold
+  // someone mid-edit.
+  const error = !changed || entered === ''
+    ? null
+    : !isDateOnly(entered)
+      ? 'Choose a valid date.'
+      : !isSunday(entered)
+        ? 'The year has to begin on a Sunday.'
+        : null;
+
+  return { changed, error, usable: changed && error === null && isDateOnly(entered) };
 }

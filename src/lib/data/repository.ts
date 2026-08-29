@@ -432,6 +432,13 @@ export interface QuarterUsage {
   recordedSessions: number;
 }
 
+export interface CreateClassInput {
+  categoryId: Uuid;
+  name: string;
+  /** DECISIONS.md puts a class at roughly 10–15 students; the default follows the seeded classes. */
+  capacity?: number;
+}
+
 export interface CommitReshuffleInput {
   schoolYearId: Uuid;
   categoryId: Uuid;
@@ -457,13 +464,20 @@ export interface Repository {
   /**
    * Changes how many lessons each quarter holds and rewrites the calendar from there.
    *
+   * `firstSunday` corrects the date the year begins, moving every quarter with it. Omitted, the
+   * year keeps the start date it has and only the lesson counts are applied.
+   *
    * Refused for any quarter whose Sundays already carry marks or an offering: moving those would
-   * leave records on a date the class no longer meets.
+   * leave records on a date the class no longer meets. `discardRecords` overrides that refusal and
+   * throws those records away — for correcting a year set up on the wrong date, where the few marks
+   * already entered describe Sundays that will no longer exist.
    */
   setQuarterLessonCounts(
     schoolYearId: Uuid,
     counts: ReadonlyArray<{ quarterId: Uuid; lessonCount: 12 | 13 }>,
-  ): Promise<{ movedQuarters: number; sundaysRebuilt: number }>;
+    firstSunday?: DateOnly,
+    discardRecords?: boolean,
+  ): Promise<{ movedQuarters: number; sundaysRebuilt: number; recordsDiscarded: number }>;
   /** Renames the year. The label is a display name, so it carries no other consequence. */
   renameSchoolYear(schoolYearId: Uuid, label: string): Promise<SchoolYear>;
   /** Closes the active year and activates the draft, ending every open enrolment. */
@@ -471,6 +485,11 @@ export interface Repository {
   listReshuffleCandidates(categoryId: Uuid, schoolYearId: Uuid): Promise<ReshuffleCandidateRow[]>;
   /** Ends each student's current enrolment and opens the one the plan assigns them. */
   commitReshuffle(input: CommitReshuffleInput): Promise<{ moved: number }>;
+  /**
+   * Opens a class in a category for the active year, with the year's Sundays already on its
+   * calendar so its register works from the first week.
+   */
+  createClass(input: CreateClassInput): Promise<Class>;
 
   getRegisterGrid(classId: Uuid, quarterId: Uuid, today: DateOnly): Promise<RegisterGrid>;
   listScoreRankings(scope: { classId?: Uuid; categoryId?: Uuid }, quarterId?: Uuid): Promise<ScoreRanking[]>;

@@ -43,7 +43,10 @@ export function Tabs<T extends string>({ label, items, value, onChange, classNam
       role="tablist"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className={cn('flex gap-1 overflow-x-auto border-b border-slate-100', className)}
+      className={cn(
+        'flex gap-1 overflow-x-auto border-b border-slate-100 scrollbar-none',
+        className,
+      )}
     >
       {items.map((item, index) => {
         const isActive = item.value === value;

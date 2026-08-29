@@ -2,10 +2,11 @@ import { isSunday, prepDateForSunday, quarterSundays } from '@/lib/domain/calend
 import { recalculateQuarters, yearEndFrom } from '@/lib/domain/quarterEdit';
 import { sessionScore } from '@/lib/domain/scoring';
 import { planSchoolYear } from '@/lib/domain/schoolYearPlan';
-import type { DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
+import type { Class, DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
 import type {
   AdminOverview,
   CommitReshuffleInput,
+  CreateClassInput,
   CreateSchoolYearInput,
   FrequentAbsenceRow,
   OfferingSummaryRow,
@@ -18,6 +19,7 @@ import type {
 } from '@/lib/data/repository';
 import {
   toCategory,
+  toClass,
   toClassSession,
   toPrepSession,
   toProfile,
@@ -205,12 +207,20 @@ export async function setQuarterLessonCounts(
   client: Client,
   schoolYearId: Uuid,
   counts: ReadonlyArray<{ quarterId: Uuid; lessonCount: 12 | 13 }>,
-): Promise<{ movedQuarters: number; sundaysRebuilt: number }> {
+  firstSunday?: DateOnly,
+  discardRecords = false,
+): Promise<{ movedQuarters: number; sundaysRebuilt: number; recordsDiscarded: number }> {
   const year = unwrapMaybe(
     await client.from('school_years').select('starts_on').eq('id', schoolYearId).maybeSingle(),
     'Loading the school year',
   );
   if (year === null) throw new Error('That school year could not be found.');
+
+  // A new start date moves the whole calendar; without one the year keeps the date it has.
+  const start = firstSunday ?? year.starts_on;
+  if (!isSunday(start)) {
+    throw new Error('A school year has to start on a Sunday.');
+  }
 
   const usage = await listQuarterUsage(client, schoolYearId);
   const requested = new Map(counts.map((entry) => [entry.quarterId, entry.lessonCount]));
@@ -221,23 +231,80 @@ export async function setQuarterLessonCounts(
     startsOn: entry.quarter.startsOn,
   }));
 
-  const planned = recalculateQuarters({ firstSunday: year.starts_on, quarters: shapes });
+  const planned = recalculateQuarters({ firstSunday: start, quarters: shapes });
+
+  // Quarter ids whose dates or length actually change, so only those are cleared and rebuilt. An
+  // untouched quarter keeps its session rows, their ids, and whatever is recorded against them.
+  const movingQuarterIds = planned
+    .map((quarter, index) => {
+      const existing = usage[index];
+      if (existing === undefined) return null;
+
+      const changed =
+        quarter.moved ||
+        quarter.lessonCount !== existing.quarter.lessonCount ||
+        quarter.endsOn !== existing.quarter.endsOn;
+
+      return changed ? existing.quarter.id : null;
+    })
+    .filter((id): id is Uuid => id !== null);
 
   // Refused before anything is written: a partial rewrite would leave the calendar inconsistent.
-  for (const [index, quarter] of planned.entries()) {
-    const existing = usage[index];
-    if (existing === undefined) continue;
+  //
+  // `discardRecords` is the deliberate way past this, for correcting a year set up on the wrong
+  // date before it has really begun. It throws away marks, offerings and visitor attendance on the
+  // moving Sundays — which is the only honest option, since those records describe a date the
+  // class will no longer meet and cannot be carried to a different one.
+  if (!discardRecords) {
+    for (const [index, quarter] of planned.entries()) {
+      const existing = usage[index];
+      if (existing === undefined) continue;
 
-    const changed =
-      quarter.moved ||
-      quarter.lessonCount !== existing.quarter.lessonCount ||
-      quarter.endsOn !== existing.quarter.endsOn;
+      const changed =
+        quarter.moved ||
+        quarter.lessonCount !== existing.quarter.lessonCount ||
+        quarter.endsOn !== existing.quarter.endsOn;
 
-    if (changed && existing.recordedSessions > 0) {
-      throw new Error(
-        `${existing.quarter.label} already has ${existing.recordedSessions} recorded ${
-          existing.recordedSessions === 1 ? 'Sunday' : 'Sundays'
-        }, so its dates cannot change.`,
+      if (changed && existing.recordedSessions > 0) {
+        throw new Error(
+          `${existing.quarter.label} already has ${existing.recordedSessions} recorded ${
+            existing.recordedSessions === 1 ? 'Sunday' : 'Sundays'
+          }, so its dates cannot change.`,
+        );
+      }
+    }
+  }
+
+  // Everything recorded against the quarters about to move, cleared first so the session rows can
+  // then be deleted. Counted for the confirmation the caller reports back.
+  let recordsDiscarded = 0;
+
+  if (discardRecords && movingQuarterIds.length > 0) {
+    const sessionIds = unwrap(
+      await client.from('class_sessions').select('id').in('quarter_id', movingQuarterIds),
+      'Loading the Sundays being rebuilt',
+    ).map((row) => row.id);
+
+    if (sessionIds.length > 0) {
+      const [entries, visitorMarks] = await Promise.all([
+        client.from('register_entries').delete().in('class_session_id', sessionIds).select('id'),
+        client.from('visitor_attendance').delete().in('class_session_id', sessionIds).select('id'),
+      ]);
+
+      recordsDiscarded =
+        unwrap(entries, 'Clearing the register').length +
+        unwrap(visitorMarks, 'Clearing visitor attendance').length;
+
+      // Offerings live on the session row itself, which is deleted below when the quarter is
+      // rebuilt — but a quarter can move without every session being replaced, so clear them here.
+      unwrap(
+        await client
+          .from('class_sessions')
+          .update({ offering_amount: null })
+          .in('id', sessionIds)
+          .not('offering_amount', 'is', null)
+          .select('id'),
+        'Clearing offerings',
       );
     }
   }
@@ -249,6 +316,59 @@ export async function setQuarterLessonCounts(
 
   let movedQuarters = 0;
   let sundaysRebuilt = 0;
+
+  /*
+   * Every moving quarter's Sundays go first, before any are written back.
+   *
+   * Clearing and rebuilding one quarter at a time collides as soon as the year shifts later:
+   * `class_sessions` is unique on (class_id, session_date), and Quarter 1's new dates land on
+   * Sundays that Quarter 2 still holds because its turn has not come. The insert then fails with
+   * "That Sunday is already on this class calendar" — halfway through, leaving the calendar in the
+   * state this loop was meant to fix.
+   */
+  if (movingQuarterIds.length > 0) {
+    unwrap(
+      await client.from('class_sessions').delete().in('quarter_id', movingQuarterIds).select('id'),
+      'Clearing the old calendar',
+    );
+  }
+
+  /*
+   * The Thursdays go first too, and for a sharper reason: `prep_sessions` is unique on
+   * session_date alone, school-wide. A Thursday can exist once in the whole table, so a date
+   * Quarter 1 is moving onto blocks the insert even when it belongs to a quarter that is not
+   * moving at all.
+   *
+   * A Thursday that already carries attendance is kept, whatever else moves — that row is a record
+   * of who was present, and it cannot be rebuilt from dates.
+   */
+  const keptThursdays = new Set<DateOnly>();
+
+  if (movingQuarterIds.length > 0) {
+    const prepRows = unwrap(
+      await client
+        .from('prep_sessions')
+        .select('id, session_date, prep_attendance(id)')
+        .in('quarter_id', movingQuarterIds),
+      'Loading the Thursdays',
+    );
+
+    const removable: Uuid[] = [];
+    for (const row of prepRows) {
+      if (embedded<Array<{ id: Uuid }>>(row.prep_attendance).length > 0) {
+        keptThursdays.add(row.session_date);
+      } else {
+        removable.push(row.id);
+      }
+    }
+
+    if (removable.length > 0) {
+      unwrap(
+        await client.from('prep_sessions').delete().in('id', removable).select('id'),
+        'Clearing the old Thursdays',
+      );
+    }
+  }
 
   for (const [index, quarter] of planned.entries()) {
     const existing = usage[index];
@@ -276,13 +396,7 @@ export async function setQuarterLessonCounts(
       `Saving ${existing.quarter.label}`,
     );
 
-    // The Sundays are derived from the dates, so they are replaced rather than reconciled. Safe
-    // only because the check above proved none of them carries a record.
-    unwrap(
-      await client.from('class_sessions').delete().eq('quarter_id', existing.quarter.id).select('id'),
-      'Clearing the old calendar',
-    );
-
+    // The old Sundays are already gone, cleared for every moving quarter before this loop began.
     if (classIds.length === 0) continue;
 
     const rows = quarter.sundays.flatMap((sunday, week) =>
@@ -300,43 +414,12 @@ export async function setQuarterLessonCounts(
     );
     sundaysRebuilt += quarter.sundays.length;
 
-    // The Thursdays hang off the Sundays, so they move with them. Any that already carry attendance
-    // are left alone: a recorded prep session is a record of what happened.
-    const prep = unwrap(
-      await client
-        .from('prep_sessions')
-        .select('id, session_date, prep_attendance(id)')
-        .eq('quarter_id', existing.quarter.id),
-      'Loading prep sessions',
-    );
-
-    const removable = prep.filter(
-      (row) => embedded<Array<{ id: Uuid }>>(row.prep_attendance).length === 0,
-    );
-
-    if (removable.length > 0) {
-      unwrap(
-        await client
-          .from('prep_sessions')
-          .delete()
-          .in(
-            'id',
-            removable.map((row) => row.id),
-          )
-          .select('id'),
-        'Clearing the old Thursdays',
-      );
-    }
-
-    const kept = new Set(
-      prep
-        .filter((row) => embedded<Array<{ id: Uuid }>>(row.prep_attendance).length > 0)
-        .map((row) => row.session_date),
-    );
-
+    // The Thursdays hang off the Sundays, so they move with them. The old ones are already gone,
+    // cleared for every moving quarter before this loop; `keptThursdays` holds the dates that
+    // survived because they carry attendance.
     const thursdays = quarter.sundays
       .map((sunday) => prepDateForSunday(sunday))
-      .filter((date) => !kept.has(date));
+      .filter((date) => !keptThursdays.has(date));
 
     if (thursdays.length > 0) {
       unwrap(
@@ -356,13 +439,17 @@ export async function setQuarterLessonCounts(
     }
   }
 
-  // The year ends when its last quarter does.
+  // The year starts where its first quarter does and ends where its last one does. `starts_on` is
+  // written too, or a corrected start date would move every quarter while the year itself still
+  // claimed the old one.
   const lastEnd = yearEndFrom(planned);
-  if (lastEnd !== null && movedQuarters > 0) {
+  const startChanged = start !== year.starts_on;
+
+  if (lastEnd !== null && (movedQuarters > 0 || startChanged)) {
     unwrap(
       await client
         .from('school_years')
-        .update({ ends_on: lastEnd })
+        .update({ starts_on: start, ends_on: lastEnd })
         .eq('id', schoolYearId)
         .select('id')
         .single(),
@@ -371,7 +458,7 @@ export async function setQuarterLessonCounts(
   }
 
   invalidateReferenceCache(client);
-  return { movedQuarters, sundaysRebuilt };
+  return { movedQuarters, sundaysRebuilt, recordsDiscarded };
 }
 
 /**
@@ -1319,4 +1406,50 @@ function tally(rows: readonly unknown[], key: string): Map<string, number> {
     counts.set(id, (counts.get(id) ?? 0) + 1);
   }
   return counts;
+}
+
+/**
+ * Opens a class in a category for the active year.
+ *
+ * The Sundays are created with it. A class without them has an empty register for the whole year
+ * and no way to get one short of a reshuffle, which is not what someone adding a class in October
+ * is asking for.
+ */
+export async function createClass(
+  client: Client,
+  input: CreateClassInput,
+): Promise<Class> {
+  const name = input.name.trim();
+  if (name === '') throw new Error('A class needs a name.');
+
+  // DECISIONS.md puts a class at roughly 10–15 students; the column defaults to 15 already.
+  const capacity = input.capacity ?? 15;
+  if (!Number.isInteger(capacity) || capacity <= 0) {
+    throw new Error('Capacity has to be a whole number above zero.');
+  }
+
+  const year = unwrapMaybe(
+    await client.from('school_years').select('id').eq('status', 'active').maybeSingle(),
+    'Loading the active school year',
+  );
+  if (year === null) throw new Error('There is no active school year. Set one up to begin.');
+
+  const row = unwrap(
+    await client
+      .from('classes')
+      .insert({
+        school_year_id: year.id,
+        category_id: input.categoryId,
+        name,
+        capacity,
+      })
+      .select('*')
+      .single(),
+    'Adding the class',
+  );
+
+  await generateSessionsFor(client, year.id, [row.id]);
+  invalidateReferenceCache(client);
+
+  return toClass(row);
 }

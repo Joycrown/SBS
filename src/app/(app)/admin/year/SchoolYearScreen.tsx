@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   CardHeader,
+  Checkbox,
   EmptyState,
   Field,
   Input,
@@ -21,7 +22,11 @@ import type { QuarterUsage } from '@/lib/data/repository';
 import type { SchoolYear } from '@/lib/data/types';
 import { addDays, formatDate, isDateOnly, nextSunday } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
-import { QUARTER_EDIT_BLOCK_MESSAGE, quarterEditable } from '@/lib/domain/quarterEdit';
+import {
+  QUARTER_EDIT_BLOCK_MESSAGE,
+  judgeStartDate,
+  quarterEditable,
+} from '@/lib/domain/quarterEdit';
 import {
   ACTIVATION_MESSAGE,
   DEFAULT_QUARTERS,
@@ -49,8 +54,12 @@ export function SchoolYearScreen() {
   const [activeLabel, setActiveLabel] = useState('');
   /** Edited counts by quarter id; absent means unchanged. */
   const [quarterCounts, setQuarterCounts] = useState<Record<string, 12 | 13>>({});
+  /** The active year's first Sunday, editable to correct a year set up on the wrong date. */
+  const [activeStartsOn, setActiveStartsOn] = useState('');
   const [isSavingCounts, setSavingCounts] = useState(false);
   const [isConfirmingCounts, setConfirmingCounts] = useState(false);
+  /** Ticked in the confirmation to allow a rebuild that destroys recorded Sundays. */
+  const [isDiscarding, setDiscarding] = useState(false);
 
   const [label, setLabel] = useState('');
   const [startsOn, setStartsOn] = useState('');
@@ -82,6 +91,7 @@ export function SchoolYearScreen() {
       setUsage(quarterUsage);
 
       setActiveLabel(active.label);
+      setActiveStartsOn(active.startsOn);
       setFreeThursdays(String(active.freeThursdayAllowance));
       setWeeklyGrants(String(active.weeklyGrantAllowance));
       // Reset any pending edits: the saved counts are now the truth.
@@ -116,11 +126,54 @@ export function SchoolYearScreen() {
 
   const draft = years?.find((year) => year.status === 'draft') ?? null;
 
-  const countsChanged = usage.some(
+  const lessonCountsChanged = usage.some(
     (entry) =>
       quarterCounts[entry.quarter.id] !== undefined &&
       quarterCounts[entry.quarter.id] !== entry.quarter.lessonCount,
   );
+
+  // Judged in the domain, where it is tested: a cleared field counts as changed but never usable,
+  // and formatting it as a date is what crashed this screen.
+  const startDate = judgeStartDate({
+    entered: activeStartsOn,
+    saved: activeYear?.startsOn ?? activeStartsOn,
+  });
+  const { changed: startDateChanged, error: startDateError, usable: startDateUsable } = startDate;
+
+  const countsChanged = lessonCountsChanged || startDateUsable;
+
+  /*
+   * Records that would be destroyed by this change.
+   *
+   * Moving the first Sunday shifts every quarter, so all recorded Sundays are at risk. Changing
+   * only a lesson count shifts that quarter and the ones after it, so an earlier quarter's records
+   * are safe — counting them would overstate the damage and make the warning untrustworthy.
+   */
+  const recordsAtRisk = (() => {
+    if (!countsChanged) return 0;
+
+    const firstChangedOrdinal = startDateUsable
+      ? 1
+      : Math.min(
+          ...usage
+            .filter(
+              (entry) =>
+                quarterCounts[entry.quarter.id] !== undefined &&
+                quarterCounts[entry.quarter.id] !== entry.quarter.lessonCount,
+            )
+            .map((entry) => entry.quarter.ordinal),
+        );
+
+    return usage
+      .filter((entry) => entry.quarter.ordinal >= firstChangedOrdinal)
+      .reduce((total, entry) => total + entry.recordedSessions, 0);
+  })();
+
+  /** Closes the confirmation and disarms the discard tick, so it cannot carry to a later change. */
+  const closeCountsConfirmation = useCallback(() => {
+    setConfirmingCounts(false);
+    setDiscarding(false);
+  }, []);
 
   const saveCounts = useCallback(async () => {
     if (activeYear === null) return;
@@ -133,22 +186,42 @@ export function SchoolYearScreen() {
           quarterId: entry.quarter.id,
           lessonCount: quarterCounts[entry.quarter.id] ?? entry.quarter.lessonCount,
         })),
+        startDateUsable ? activeStartsOn : undefined,
+        isDiscarding,
       );
+
+      // Discarded records are reported, not passed over. Someone who ticked that box should see
+      // confirmation of what it cost.
+      const discarded =
+        result.recordsDiscarded === 0
+          ? ''
+          : `, ${result.recordsDiscarded} ${result.recordsDiscarded === 1 ? 'record' : 'records'} discarded`;
 
       notify(
         'success',
         result.movedQuarters === 0
           ? 'Nothing changed'
-          : `${result.movedQuarters} ${result.movedQuarters === 1 ? 'quarter' : 'quarters'} updated, ${result.sundaysRebuilt} Sundays rebuilt`,
+          : `${result.movedQuarters} ${result.movedQuarters === 1 ? 'quarter' : 'quarters'} updated, ${result.sundaysRebuilt} Sundays rebuilt${discarded}`,
       );
       setConfirmingCounts(false);
+      setDiscarding(false);
       await load();
     } catch (error) {
       notify('error', saveFailureMessage(error, 'save the lesson counts'));
     } finally {
       setSavingCounts(false);
     }
-  }, [activeYear, repository, usage, quarterCounts, notify, load]);
+  }, [
+    activeYear,
+    repository,
+    usage,
+    quarterCounts,
+    notify,
+    load,
+    activeStartsOn,
+    startDateUsable,
+    isDiscarding,
+  ]);
 
   const create = useCallback(async () => {
     if (!isDateOnly(startsOn)) {
@@ -273,6 +346,28 @@ export function SchoolYearScreen() {
             </Button>
 
             <div className="border-t border-slate-100 pt-3">
+              <p className="label-micro mb-2">Calendar</p>
+
+              {/* Sits with the quarters rather than with the name, because it is the same kind of
+                  change: it rewrites every Sunday and Thursday of the year, and is refused by the
+                  same rule when a quarter already holds records. */}
+              <Field
+                label="First Sunday of the year"
+                hint={
+                  startDateChanged
+                    ? 'Every quarter shifts to follow this date.'
+                    : 'Correcting this moves the whole calendar.'
+                }
+                error={startDateError ?? undefined}
+                className="mb-3"
+              >
+                <Input
+                  type="date"
+                  value={activeStartsOn}
+                  onChange={(event) => setActiveStartsOn(event.target.value)}
+                />
+              </Field>
+
               <p className="label-micro mb-2">Lessons per quarter</p>
 
               <ul className="divide-y divide-slate-100 rounded-xl border border-slate-100">
@@ -332,9 +427,9 @@ export function SchoolYearScreen() {
               {countsChanged ? (
                 <>
                   <p className="mt-2 rounded-xl bg-warning-subtle px-3 py-2 text-xs text-amber-800">
-                    Changing a quarter&apos;s length moves every quarter after it, and rebuilds their
-                    Sundays and Thursdays. Quarters holding records are left untouched, and the save
-                    is refused if any of them would have to move.
+                    {startDateChanged
+                      ? 'Moving the first Sunday shifts every quarter, and rebuilds every Sunday and Thursday of the year. Quarters holding records are left untouched, and the save is refused if any of them would have to move.'
+                      : "Changing a quarter's length moves every quarter after it, and rebuilds their Sundays and Thursdays. Quarters holding records are left untouched, and the save is refused if any of them would have to move."}
                   </p>
                   <Button
                     className="mt-2"
@@ -342,7 +437,9 @@ export function SchoolYearScreen() {
                     isLoading={isSavingCounts}
                     onClick={() => setConfirmingCounts(true)}
                   >
-                    Save lesson counts
+                    {startDateChanged && !lessonCountsChanged
+                      ? 'Save start date'
+                      : 'Save calendar changes'}
                   </Button>
                 </>
               ) : null}
@@ -496,17 +593,20 @@ export function SchoolYearScreen() {
 
       <Modal
         isOpen={isConfirmingCounts}
-        onClose={() => setConfirmingCounts(false)}
-        title="Change the lesson counts?"
+        onClose={closeCountsConfirmation}
+        title={startDateChanged ? 'Move the school year?' : 'Change the lesson counts?'}
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setConfirmingCounts(false)}>
+            <Button variant="outline" size="sm" onClick={closeCountsConfirmation}>
               Cancel
             </Button>
             <Button
               variant="dangerSolid"
               size="sm"
               isLoading={isSavingCounts}
+              // Blocked rather than allowed-then-refused: the save would fail on the server anyway,
+              // and a disabled button beside the tick box says why without spending a round trip.
+              disabled={recordsAtRisk > 0 && !isDiscarding}
               onClick={() => void saveCounts()}
             >
               Save and rebuild
@@ -516,6 +616,11 @@ export function SchoolYearScreen() {
       >
         <div className="space-y-2 text-sm text-slate-600">
           <ul className="space-y-1">
+            {startDateUsable && activeYear !== null ? (
+              <li className="text-sm font-medium text-slate-900">
+                First Sunday: {formatDate(activeYear.startsOn)} → {formatDate(activeStartsOn)}
+              </li>
+            ) : null}
             {usage
               .filter(
                 (entry) =>
@@ -531,9 +636,25 @@ export function SchoolYearScreen() {
           </ul>
           <p className="rounded-xl bg-warning-subtle px-3 py-2 text-xs text-amber-800">
             Every quarter after the earliest change shifts, and its Sundays and Thursdays are rebuilt.
-            A Thursday that already has attendance keeps its date. If any quarter that would move
-            holds records, nothing is saved and you will be told which.
+            A Thursday that already has attendance keeps its date.
           </p>
+
+          {/*
+           * Records only stand in the way when a quarter holding them has to move. Asked as a
+           * separate, unticked decision rather than folded into the Save button, because it is a
+           * different act: rebuilding a calendar is reversible by rebuilding it again, and throwing
+           * away a register is not.
+           */}
+          {recordsAtRisk === 0 ? null : (
+            <div className="rounded-xl border border-danger/30 bg-danger-subtle p-3">
+              <Checkbox
+                label={`Discard ${recordsAtRisk} recorded ${recordsAtRisk === 1 ? 'Sunday' : 'Sundays'}`}
+                hint="Marks, scores, offerings and visitor attendance on those Sundays are deleted. Students, visitors and enrolment are untouched. This cannot be undone."
+                checked={isDiscarding}
+                onChange={(event) => setDiscarding(event.target.checked)}
+              />
+            </div>
+          )}
         </div>
       </Modal>
     </div>

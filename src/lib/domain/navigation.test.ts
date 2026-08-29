@@ -30,13 +30,13 @@ describe('nav item integrity', () => {
 });
 
 describe('groupNavItems', () => {
-  it('gives a Super Admin the administration section alone', () => {
-    // Even carrying the workforce role and a class: administering the school is not teaching in it.
+  it('gives a Super Admin administration and their own record, but no class', () => {
+    // Administering the school is not teaching in it — but an admin still sits prep and attends.
     const groups = groupNavItems(
       visibleNavItems({ roles: ['super_admin', 'workforce'], hasClassAssignment: true }),
     );
 
-    expect(groups.map((g) => g.section)).toEqual(['administration']);
+    expect(groups.map((g) => g.section)).toEqual(['administration', 'personal']);
   });
 
   it('groups an assigned worker into class and personal', () => {
@@ -93,9 +93,9 @@ describe('visibleNavItems', () => {
     expect(items.map((i) => i.href)).toContain('/class/register');
   });
 
-  it('keeps a Super Admin out of the class and personal screens', () => {
+  it('keeps a Super Admin out of the class screens but not their own record', () => {
     // A stale workforce role or class assignment must not put "My class" in front of someone whose
-    // account exists to administer the school. Those screens would have nothing to show them.
+    // account exists to administer the school. Their own attendance is a different matter.
     const hrefs = visibleNavItems({
       roles: ['super_admin', 'workforce'],
       hasClassAssignment: true,
@@ -103,7 +103,17 @@ describe('visibleNavItems', () => {
 
     expect(hrefs).toContain('/admin');
     expect(hrefs).not.toContain('/class/register');
-    expect(hrefs).not.toContain('/me/attendance');
+    expect(hrefs).toContain('/me/attendance');
+    expect(hrefs).toContain('/me/prep');
+  });
+
+  it('gives an attendance admin their own record too', () => {
+    const hrefs = visibleNavItems({ roles: ['admin'], hasClassAssignment: false }).map(
+      (item) => item.href,
+    );
+
+    expect(hrefs).toContain('/me/attendance');
+    expect(hrefs).toContain('/me/prep');
   });
 
   it('returns nothing for a profile with no roles', () => {

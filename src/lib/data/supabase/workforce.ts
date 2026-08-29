@@ -504,17 +504,22 @@ export async function importWorkers(
   // Matched back by phone, not by position: an insert makes no promise about the order it returns
   // rows in, and pairing by index would assign people to the wrong classes.
   const idByPhone = new Map(created.map((row) => [row.phone, row.id]));
-  const needsAssignment = rows.some((row) => row.classId != null);
+  // `classId` is optional as well as nullable, so both absences are checked. `!= null` would cover
+  // them in one test, but the project requires strict equality.
+  const needsAssignment = rows.some((row) => row.classId !== null && row.classId !== undefined);
   const schoolYearId = needsAssignment ? await requireActiveYearId(client) : null;
 
   const assignments = rows.flatMap((row) => {
-    const profileId = row.classId == null ? undefined : idByPhone.get(row.phone);
-    if (profileId === undefined || row.classId == null || schoolYearId === null) return [];
+    const classId = row.classId;
+    if (classId === null || classId === undefined || schoolYearId === null) return [];
+
+    const profileId = idByPhone.get(row.phone);
+    if (profileId === undefined) return [];
 
     return [
       {
         profile_id: profileId,
-        class_id: row.classId,
+        class_id: classId,
         school_year_id: schoolYearId,
         position: row.position ?? ('teacher' as const),
       },

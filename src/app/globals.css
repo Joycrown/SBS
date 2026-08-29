@@ -34,4 +34,18 @@
   .focus-ring {
     @apply outline-none ring-offset-2 focus-visible:ring-2 focus-visible:ring-primary/40;
   }
+
+  /*
+   * Scrolls without showing the bar. For a strip of tabs that occasionally overflows, the bar is
+   * an artefact rather than an affordance — it renders as stray arrows beside the last tab, and
+   * the tabs are reachable by keyboard and by swiping regardless.
+   */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
 }

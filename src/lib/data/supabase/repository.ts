@@ -50,8 +50,12 @@ export class SupabaseRepository implements Repository {
   listQuarterUsage: Repository['listQuarterUsage'] = (yearId) =>
     admin.listQuarterUsage(this.client, yearId);
 
-  setQuarterLessonCounts: Repository['setQuarterLessonCounts'] = (yearId, counts) =>
-    admin.setQuarterLessonCounts(this.client, yearId, counts);
+  setQuarterLessonCounts: Repository['setQuarterLessonCounts'] = (
+    yearId,
+    counts,
+    firstSunday,
+    discardRecords,
+  ) => admin.setQuarterLessonCounts(this.client, yearId, counts, firstSunday, discardRecords);
 
   activateSchoolYear: Repository['activateSchoolYear'] = (yearId) =>
     admin.activateSchoolYear(this.client, yearId);
@@ -61,6 +65,8 @@ export class SupabaseRepository implements Repository {
 
   commitReshuffle: Repository['commitReshuffle'] = (input) =>
     admin.commitReshuffle(this.client, input);
+
+  createClass: Repository['createClass'] = (input) => admin.createClass(this.client, input);
 
   getRegisterGrid: Repository['getRegisterGrid'] = (classId, quarterId, today) =>
     admin.getRegisterGrid(this.client, classId, quarterId, today);
