@@ -3,6 +3,29 @@ import type { DateOnly } from '@/lib/data/types';
 const TIME_ZONE = 'Africa/Lagos';
 
 /**
+ * A date to stand in for today, when one is configured and permitted.
+ *
+ * Read from `process.env` directly rather than through `publicEnv()`, because the clock is used by
+ * scripts and server code that have no reason to validate the whole public schema. The literal
+ * references are required either way: Next inlines `NEXT_PUBLIC_*` only where it sees the full name.
+ *
+ * Refused in production, whatever the variable says. A forged date would write real records against
+ * the wrong Sunday and reopen registers that are meant to be closed, and the cost of leaving the
+ * variable set by accident is far higher than the cost of ignoring it.
+ */
+function overrideDate(): DateOnly | null {
+  if (process.env.NEXT_PUBLIC_ENVIRONMENT === 'production') return null;
+
+  const configured = process.env.NEXT_PUBLIC_TODAY_OVERRIDE?.trim() ?? '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(configured) ? configured : null;
+}
+
+/** Whether the app is running on a pretend date, so screens can say so rather than mislead. */
+export function overriddenToday(): DateOnly | null {
+  return overrideDate();
+}
+
+/**
  * Today in Lagos, not in the viewer's zone.
  *
  * The register's edit window and which Sunday is open are decided by the church's calendar, so a
@@ -11,6 +34,9 @@ const TIME_ZONE = 'Africa/Lagos';
  * this correct regardless.
  */
 export function today(): DateOnly {
+  const pretend = overrideDate();
+  if (pretend !== null) return pretend;
+
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: TIME_ZONE,
     year: 'numeric',
