@@ -86,11 +86,6 @@ export function StudentsScreen() {
     void load();
   }, [load]);
 
-  // Filters describe a different result set, so paging restarts.
-  useEffect(() => {
-    setOffset(0);
-  }, [search, categoryId, classId, showArchived]);
-
   const visibleClasses = useMemo(
     () =>
       categoryId === ''
@@ -99,26 +94,40 @@ export function StudentsScreen() {
     [classes, categoryId],
   );
 
+  /**
+   * Changes a filter and restarts paging together.
+   *
+   * Resetting the offset in an effect on the filters instead meant every filter change fetched
+   * twice — once for the new filter against the old offset, then again once the effect zeroed it —
+   * and on mount the reset fired against the initial state, so simply opening the screen issued the
+   * same query twice. Both updates in one handler are batched into a single render, so `load` runs
+   * once with the values that actually apply.
+   */
+  const applyFilter = useCallback((change: () => void) => {
+    change();
+    setOffset(0);
+  }, []);
+
   async function exportCsv(): Promise<void> {
     const header = ['student_code', 'full_name', 'gender', 'phone', 'email', 'class'];
     const classNameById = new Map(classes.map((entry) => [entry.class.id, entry.class.name]));
 
-    // Resolve each student's own class rather than assuming the active filter.
-    const rows = await Promise.all(
-      students.map(async (student) => {
-        const enrollments = await repository.listEnrollments(student.id);
-        const open = enrollments.find((entry) => entry.endedOn === null);
+    // Resolve each student's own class rather than assuming the active filter. One query for the
+    // whole page, not one per student.
+    const openByStudent = await repository.listOpenEnrollments(students.map((row) => row.id));
 
-        return [
-          student.studentCode,
-          quote(student.fullName),
-          student.gender,
-          student.phone ?? '',
-          student.email ?? '',
-          quote(open === undefined ? '' : (classNameById.get(open.classId) ?? '')),
-        ].join(',');
-      }),
-    );
+    const rows = students.map((student) => {
+      const open = openByStudent.get(student.id);
+
+      return [
+        student.studentCode,
+        quote(student.fullName),
+        student.gender,
+        student.phone ?? '',
+        student.email ?? '',
+        quote(open === undefined ? '' : (classNameById.get(open.classId) ?? '')),
+      ].join(',');
+    });
 
     download([header.join(','), ...rows].join('\n'), 'sbs-students.csv');
   }
@@ -129,7 +138,7 @@ export function StudentsScreen() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <SearchInput
             value={search}
-            onChange={setSearch}
+            onChange={(next) => applyFilter(() => setSearch(next))}
             placeholder="Search name or student code"
             className="flex-1"
           />
@@ -137,8 +146,11 @@ export function StudentsScreen() {
             aria-label="Filter by category"
             value={categoryId}
             onChange={(event) => {
-              setCategoryId(event.target.value);
-              setClassId('');
+              const next = event.target.value;
+              applyFilter(() => {
+                setCategoryId(next);
+                setClassId('');
+              });
             }}
             className="sm:w-44"
           >
@@ -152,7 +164,10 @@ export function StudentsScreen() {
           <Select
             aria-label="Filter by class"
             value={classId}
-            onChange={(event) => setClassId(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              applyFilter(() => setClassId(next));
+            }}
             className="sm:w-40"
           >
             <option value="">All classes</option>
@@ -173,7 +188,10 @@ export function StudentsScreen() {
               <input
                 type="checkbox"
                 checked={showArchived}
-                onChange={(event) => setShowArchived(event.target.checked)}
+                onChange={(event) => {
+                  const next = event.target.checked;
+                  applyFilter(() => setShowArchived(next));
+                }}
                 className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-2 focus:ring-primary/40"
               />
               Include archived

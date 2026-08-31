@@ -2,10 +2,10 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getRepository } from '@/lib/data/provider';
+import { cachedSession, invalidateSession } from '@/lib/auth/sessionCache';
 import { browserClient } from '@/lib/supabase/clients';
-import type { SessionUser } from '@/lib/data/repository';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
-import type { AppRole, Uuid } from '@/lib/data/types';
+import type { AppRole, Quarter, SchoolYear, Uuid } from '@/lib/data/types';
 import { TODAY } from '@/lib/domain/clock';
 
 export interface SessionState {
@@ -19,6 +19,15 @@ export interface SessionState {
   schoolYearLabel: string;
   quarterId: Uuid | null;
   quarterLabel: string;
+  /**
+   * The active year and current quarter in full, not just their ids and labels.
+   *
+   * Carried here because the bootstrap already loaded them, and nearly every screen used to open by
+   * fetching the year and then that year's quarter before it could issue a single query of its own —
+   * two serial round trips, on every screen, for rows the shell was already holding.
+   */
+  year: SchoolYear | null;
+  quarter: Quarter | null;
 }
 
 interface SessionContextValue {
@@ -35,6 +44,31 @@ interface SessionContextValue {
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
+
+/** The whole shell context in one round trip, resolved once per tab. */
+function loadSession(): Promise<SessionState | null> {
+  return cachedSession(async () => {
+    const bootstrap = await getRepository().getSessionBootstrap(TODAY);
+    if (bootstrap === null) return null;
+
+    const { user, year, quarter, assignedClass } = bootstrap;
+
+    return {
+      profileId: user.profile.id,
+      fullName: user.profile.fullName,
+      roles: user.roles,
+      hasClassAssignment: user.assignment !== null,
+      classId: user.assignment?.classId ?? null,
+      className: assignedClass?.class.name ?? null,
+      schoolYearId: year?.id ?? null,
+      schoolYearLabel: year?.label ?? 'No active year',
+      quarterId: quarter?.id ?? null,
+      quarterLabel: quarter === null ? 'No current quarter' : quarter.label,
+      year,
+      quarter,
+    };
+  });
+}
 
 export function useSession(): SessionContextValue {
   const context = useContext(SessionContext);
@@ -56,6 +90,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [attempt, setAttempt] = useState(0);
 
   const retry = useCallback(() => {
+    // Without this the retry re-awaits the same rejected promise and fails identically.
+    invalidateSession();
     setReady(false);
     setLoadError(null);
     setAttempt((current) => current + 1);
@@ -74,6 +110,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
 
     const { data } = client.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') {
+        // The next person to sign in on this tab must not inherit this one's cached identity.
+        invalidateSession();
         // Full reload rather than a state reset: the middleware then redirects to the login page,
         // which is the only place that can explain why they are no longer signed in.
         window.location.href = '/login';
@@ -95,53 +133,19 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false;
 
-    void (async () => {
-      const repository = getRepository();
-
-      let user: SessionUser | null;
-      try {
-        user = await repository.getSessionUser();
-      } catch (error) {
+    void loadSession().then(
+      (resolved) => {
+        if (cancelled) return;
+        setSession(resolved);
+        setReady(true);
+      },
+      (error: unknown) => {
         if (cancelled) return;
         // A failure here is not the same as having no profile, and must not be reported as one.
         setLoadError(loadFailureMessage(error, 'your account'));
         setReady(true);
-        return;
-      }
-      if (cancelled) return;
-
-      if (user === null) {
-        setReady(true);
-        return;
-      }
-
-      // Context labels are separate reads; a failure there must not hide who you are.
-      const [year, assigned] = await Promise.all([
-        repository.getActiveSchoolYear().catch(() => null),
-        user.assignment === null
-          ? Promise.resolve(null)
-          : repository.getClass(user.assignment.classId).catch(() => null),
-      ]);
-      if (cancelled) return;
-
-      const quarter =
-        year === null ? null : await repository.getCurrentQuarter(year.id, TODAY).catch(() => null);
-      if (cancelled) return;
-
-      setSession({
-        profileId: user.profile.id,
-        fullName: user.profile.fullName,
-        roles: user.roles,
-        hasClassAssignment: user.assignment !== null,
-        classId: user.assignment?.classId ?? null,
-        className: assigned?.class.name ?? null,
-        schoolYearId: year?.id ?? null,
-        schoolYearLabel: year?.label ?? 'No active year',
-        quarterId: quarter?.id ?? null,
-        quarterLabel: quarter === null ? 'No current quarter' : quarter.label,
-      });
-      setReady(true);
-    })();
+      },
+    );
 
     return () => {
       cancelled = true;

@@ -4,9 +4,12 @@ import { parseDateOnly } from './calendar';
 /**
  * Attending prep online.
  *
- * Every workforce member owns a set number of online Thursdays for the year and takes one whenever
- * they need it — there is nothing to approve. Once they are spent, only a Super Admin can open
- * another Thursday for them, and each administrator may do that twice a week.
+ * Every workforce member owns a set number of online Thursdays for the year, and each use is
+ * requested and approved rather than taken. A request reserves nothing until a Super Admin approves
+ * it: the room checks the status, so a pending request grants no access.
+ *
+ * A worker who has spent their allowance may still request, and a Super Admin may approve it as an
+ * extra that costs no allowance — capped at two per administrator per Thursday.
  */
 
 /**
@@ -21,42 +24,100 @@ export const GRANTS_PER_ADMIN_PER_WEEK = 2;
 
 const TIME_ZONE = 'Africa/Lagos';
 
-export type ClaimBlock = 'exempt' | 'no_passes' | 'already_claimed' | 'combined_session';
+export type RequestBlock =
+  | 'exempt'
+  | 'already_requested'
+  | 'already_approved'
+  | 'combined_session'
+  | 'past_cutoff';
 
-export interface ClaimEligibility {
-  canClaim: boolean;
-  block: ClaimBlock | null;
+export interface RequestEligibility {
+  canRequest: boolean;
+  block: RequestBlock | null;
 }
 
-export interface ClaimContext {
+export interface RequestContext {
   isAlwaysRemote: boolean;
-  remaining: number;
-  alreadyClaimed: boolean;
+  /** A request already exists for this Thursday, awaiting a decision. */
+  alreadyRequested: boolean;
+  /** A request for this Thursday has already been approved. */
+  alreadyApproved: boolean;
   isCombinedSession: boolean;
+  /** Past the hour after which a Super Admin can no longer act on it. */
+  isPastCutoff: boolean;
 }
 
 /**
- * Whether a worker may take one of their own online Thursdays.
+ * Whether a worker may ask to attend this Thursday online.
  *
- * Reasons are ordered most fundamental first: an always-remote worker never spends one at all, and
- * a session the whole workforce attends online costs nobody anything.
+ * A spent allowance is deliberately not a block. Someone with none left may still ask, and a Super
+ * Admin decides whether to approve it as an extra — refusing the request outright would leave them
+ * with no way to raise the need at all.
+ *
+ * Reasons are ordered most fundamental first: an always-remote worker never needs one, and a session
+ * the whole workforce attends online costs nobody anything.
  */
-export function claimEligibility(context: ClaimContext): ClaimEligibility {
-  if (context.isAlwaysRemote) return { canClaim: false, block: 'exempt' };
-  if (context.isCombinedSession) return { canClaim: false, block: 'combined_session' };
-  if (context.alreadyClaimed) return { canClaim: false, block: 'already_claimed' };
-  if (context.remaining <= 0) return { canClaim: false, block: 'no_passes' };
+export function requestEligibility(context: RequestContext): RequestEligibility {
+  if (context.isAlwaysRemote) return { canRequest: false, block: 'exempt' };
+  if (context.isCombinedSession) return { canRequest: false, block: 'combined_session' };
+  if (context.alreadyApproved) return { canRequest: false, block: 'already_approved' };
+  if (context.alreadyRequested) return { canRequest: false, block: 'already_requested' };
+  if (context.isPastCutoff) return { canRequest: false, block: 'past_cutoff' };
 
-  return { canClaim: true, block: null };
+  return { canRequest: true, block: null };
 }
 
-export const CLAIM_BLOCK_MESSAGE: Record<ClaimBlock, string> = {
-  exempt: 'You are approved to attend prep online every week, so you never need to take one.',
-  no_passes:
-    'You have used all your online Thursdays for this school year. A Super Admin can open one more for you.',
-  already_claimed: 'You are already set to attend this Thursday online.',
+export const REQUEST_BLOCK_MESSAGE: Record<RequestBlock, string> = {
+  exempt: 'You are approved to attend prep online every week, so you never need to ask.',
+  already_requested: 'Your request for this Thursday is waiting for a Super Admin.',
+  already_approved: 'Your request for this Thursday has been approved.',
   combined_session:
-    'The whole workforce is meeting online this week, so you do not need to use one.',
+    'The whole workforce is meeting online this week, so you do not need to ask.',
+  past_cutoff: `Requests close at ${GRANT_CUTOFF_HOUR_LAGOS}:00 on the day of the session, so this Thursday can no longer be approved.`,
+};
+
+export type ApprovalBlock = 'past_cutoff' | 'already_decided' | 'admin_limit';
+
+export interface ApprovalEligibility {
+  canApprove: boolean;
+  block: ApprovalBlock | null;
+  /** True when approving this spends nothing, because the worker has none of their own left. */
+  isExtra: boolean;
+}
+
+export interface ApprovalContext {
+  /** Extra passes this administrator has already approved for this session. */
+  extrasByThisAdmin: number;
+  /** The request has already been approved or has lapsed. */
+  isDecided: boolean;
+  /** The worker's own remaining allowance. */
+  workerRemaining: number;
+  isPastCutoff: boolean;
+}
+
+/**
+ * Whether a Super Admin may approve a request.
+ *
+ * The two-per-administrator cap applies only to extras — approvals for someone with nothing left.
+ * Approving a Thursday a worker already owns costs the school nothing and is not rationed, or an
+ * administrator would run out of approvals for passes that were never theirs to withhold.
+ */
+export function approvalEligibility(context: ApprovalContext): ApprovalEligibility {
+  const isExtra = context.workerRemaining <= 0;
+
+  if (context.isPastCutoff) return { canApprove: false, block: 'past_cutoff', isExtra };
+  if (context.isDecided) return { canApprove: false, block: 'already_decided', isExtra };
+  if (isExtra && context.extrasByThisAdmin >= GRANTS_PER_ADMIN_PER_WEEK) {
+    return { canApprove: false, block: 'admin_limit', isExtra };
+  }
+
+  return { canApprove: true, block: null, isExtra };
+}
+
+export const APPROVAL_BLOCK_MESSAGE: Record<ApprovalBlock, string> = {
+  past_cutoff: `Approvals close at ${GRANT_CUTOFF_HOUR_LAGOS}:00 on the day of the session.`,
+  already_decided: 'This request has already been decided.',
+  admin_limit: `You have approved your ${GRANTS_PER_ADMIN_PER_WEEK} extra passes for this Thursday.`,
 };
 
 export type GrantBlock = 'past_cutoff' | 'already_has_pass' | 'own_passes_left' | 'admin_limit';

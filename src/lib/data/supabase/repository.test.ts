@@ -11,6 +11,7 @@ import type { Client } from '@/lib/supabase/typed';
 
 const METHODS: ReadonlyArray<keyof Repository> = [
   'getSessionUser',
+  'getSessionBootstrap',
   'getActiveSchoolYear',
   'listSchoolYears',
   'getAdminOverview',
@@ -57,6 +58,7 @@ const METHODS: ReadonlyArray<keyof Repository> = [
   'countStudentRecords',
   'listClassSessionSummaries',
   'listEnrollments',
+  'listOpenEnrollments',
   'enrollStudent',
   'endEnrollment',
   'getStudentTotals',
@@ -77,7 +79,10 @@ const METHODS: ReadonlyArray<keyof Repository> = [
   'listPassRequests',
   'getNextPrepSession',
   'getPrepRoomAccess',
-  'claimOnlineThursday',
+  'requestOnlineThursday',
+  'approvePassRequest',
+  'declinePassRequest',
+  'listPendingPassRequests',
   'releaseOnlineThursday',
   'grantExtraPass',
   'countAdminGrants',
@@ -99,7 +104,7 @@ describe('SupabaseRepository', () => {
   });
 
   it('covers the whole interface, so a new method cannot be forgotten here', () => {
-    expect(METHODS).toHaveLength(74);
+    expect(METHODS).toHaveLength(79);
     expect(new Set(METHODS).size).toBe(METHODS.length);
   });
 

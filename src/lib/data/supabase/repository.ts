@@ -30,6 +30,9 @@ export class SupabaseRepository implements Repository {
 
   getSessionUser: Repository['getSessionUser'] = () => core.getSessionUser(this.client);
 
+  getSessionBootstrap: Repository['getSessionBootstrap'] = (today) =>
+    core.getSessionBootstrap(this.client, today);
+
   getActiveSchoolYear: Repository['getActiveSchoolYear'] = () =>
     core.getActiveSchoolYear(this.client);
 
@@ -79,6 +82,9 @@ export class SupabaseRepository implements Repository {
 
   listQuarterReport: Repository['listQuarterReport'] = (yearId) =>
     admin.listQuarterReport(this.client, yearId);
+
+  listVisitorsByClass: Repository['listVisitorsByClass'] = (yearId, quarterId) =>
+    admin.listVisitorsByClass(this.client, yearId, quarterId);
 
   listFrequentAbsences: Repository['listFrequentAbsences'] = (yearId, quarterId) =>
     admin.listFrequentAbsences(this.client, yearId, quarterId);
@@ -178,6 +184,9 @@ export class SupabaseRepository implements Repository {
   listEnrollments: Repository['listEnrollments'] = (studentId) =>
     students.listEnrollments(this.client, studentId);
 
+  listOpenEnrollments: Repository['listOpenEnrollments'] = (studentIds) =>
+    students.listOpenEnrollments(this.client, studentIds);
+
   enrollStudent: Repository['enrollStudent'] = (studentId, classId) =>
     students.enrollStudent(this.client, studentId, classId);
 
@@ -254,8 +263,20 @@ export class SupabaseRepository implements Repository {
   getPrepRoomAccess: Repository['getPrepRoomAccess'] = (profileId, sessionId) =>
     prep.getPrepRoomAccess(this.client, profileId, sessionId);
 
-  claimOnlineThursday: Repository['claimOnlineThursday'] = (sessionId, profileId) =>
-    prep.claimOnlineThursday(this.client, sessionId, profileId);
+  requestOnlineThursday: Repository['requestOnlineThursday'] = (sessionId, profileId) =>
+    prep.requestOnlineThursday(this.client, sessionId, profileId);
+
+  approvePassRequest: Repository['approvePassRequest'] = (requestId, approvedBy) =>
+    prep.approvePassRequest(this.client, requestId, approvedBy);
+
+  declinePassRequest: Repository['declinePassRequest'] = (requestId) =>
+    prep.declinePassRequest(this.client, requestId);
+
+  listPendingPassRequests: Repository['listPendingPassRequests'] = (sessionId) =>
+    prep.listPendingPassRequests(this.client, sessionId);
+
+  countPendingPassRequests: Repository['countPendingPassRequests'] = (yearId, on) =>
+    prep.countPendingPassRequests(this.client, yearId, on);
 
   releaseOnlineThursday: Repository['releaseOnlineThursday'] = (sessionId, profileId) =>
     prep.releaseOnlineThursday(this.client, sessionId, profileId);

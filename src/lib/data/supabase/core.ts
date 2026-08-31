@@ -6,7 +6,13 @@ import type {
   SchoolYear,
   Uuid,
 } from '@/lib/data/types';
-import type { ClassWithContext, RosterRow, ClassSummary, SessionUser } from '@/lib/data/repository';
+import type {
+  ClassWithContext,
+  RosterRow,
+  ClassSummary,
+  SessionBootstrap,
+  SessionUser,
+} from '@/lib/data/repository';
 import {
   toCategory,
   toClass,
@@ -19,9 +25,16 @@ import {
   toSchoolYear,
   toStudent,
 } from '@/lib/supabase/mappers';
-import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
+import {
+  embedded,
+  unwrap,
+  unwrapMaybe,
+  RepositoryError,
+  type Client,
+  type Row,
+} from '@/lib/supabase/typed';
 import { sessionScore } from '@/lib/domain/scoring';
-import { cachedRead } from './shared';
+import { cachedRead, seedCachedRead } from './shared';
 
 /**
  * Reads shared by most screens. Every query goes through RLS, so a workforce member's results are
@@ -59,6 +72,102 @@ export async function getSessionUser(client: Client): Promise<SessionUser | null
     profile: toProfile(profile),
     roles: roles.map((row) => row.role),
     assignment: assignment === null ? null : toClassAssignment(assignment),
+  };
+}
+
+/**
+ * Everything the shell needs to render, in one round trip.
+ *
+ * The seven reads this replaces were each waiting on an id the previous one returned — profile,
+ * then roles, then assignment, then the year, then that year's class and quarter — so they could
+ * not be parallelised, only merged. At ~185ms a trip that was over a second of latency before any
+ * screen could start its own queries, and it was paid again on every navigation.
+ *
+ * Falls back to the separate queries when the RPC is missing, so a deployment that has not run
+ * migration 0014 yet still works rather than showing everyone an empty account.
+ */
+export async function getSessionBootstrap(
+  client: Client,
+  on: DateOnly,
+): Promise<SessionBootstrap | null> {
+  const { data, error } = await client.rpc('session_bootstrap', { on_date: on });
+
+  if (error !== null) {
+    // PGRST202 is "function not found" — the migration has not been applied.
+    if (error.code === 'PGRST202') return bootstrapByParts(client, on);
+    throw new RepositoryError('Loading your account', error);
+  }
+
+  // Through `unknown`: the RPC is typed as `Json`, which is structurally unrelated to the shape the
+  // function actually composes.
+  const payload = data as unknown as BootstrapPayload | null;
+  // No profile row: the account exists in Auth but nothing is linked to it.
+  if (payload === null || payload.profile === null) return null;
+
+  const assignedClass = payload.assigned_class;
+  const year = payload.year === null ? null : toSchoolYear(payload.year);
+
+  // The screens still ask for the year through `getActiveSchoolYear`; filing it here means that ask
+  // is answered from memory rather than costing the round trip this call just avoided.
+  seedCachedRead(client, 'activeSchoolYear', year);
+
+  return {
+    user: {
+      profile: toProfile(payload.profile),
+      roles: payload.roles,
+      assignment: payload.assignment === null ? null : toClassAssignment(payload.assignment),
+    },
+    year,
+    quarter: payload.quarter === null ? null : toQuarter(payload.quarter),
+    assignedClass:
+      assignedClass === null || assignedClass === undefined
+        ? null
+        : {
+            class: toClass(assignedClass.class),
+            category: toCategory(assignedClass.category),
+            // The RPC counts enrolment in SQL rather than returning the rows to be counted here.
+            enrolledCount: assignedClass.enrolled_count,
+            // Not returned: the shell shows the class name, and the roster of who else teaches it
+            // is only read on the class screen, which fetches it there.
+            assignments: [],
+          },
+  };
+}
+
+/** The shape `session_bootstrap` returns. Snake_case, because the mappers take raw rows. */
+interface BootstrapPayload {
+  profile: Row<'profiles'> | null;
+  roles: SessionUser['roles'];
+  assignment: Row<'class_assignments'> | null;
+  assigned_class: {
+    class: Row<'classes'>;
+    category: Row<'categories'>;
+    enrolled_count: number;
+  } | null;
+  year: Row<'school_years'> | null;
+  quarter: Row<'quarters'> | null;
+}
+
+/** The pre-RPC path, kept only so an un-migrated database still loads. */
+async function bootstrapByParts(
+  client: Client,
+  on: DateOnly,
+): Promise<SessionBootstrap | null> {
+  const user = await getSessionUser(client);
+  if (user === null) return null;
+
+  const [year, assignedClass] = await Promise.all([
+    getActiveSchoolYear(client),
+    user.assignment === null
+      ? Promise.resolve(null)
+      : getClass(client, user.assignment.classId).catch(() => null),
+  ]);
+
+  return {
+    user,
+    year,
+    quarter: year === null ? null : await getCurrentQuarter(client, year.id, on).catch(() => null),
+    assignedClass,
   };
 }
 

@@ -1,8 +1,9 @@
-import { isValidPhone, normalisePhone } from './credentials';
+import { isValidPhone, normalisePhone, suggestSurname } from './credentials';
 import { normaliseHeader, parseCsv } from './csv';
 
 export const WORKER_COLUMNS = [
   'full_name',
+  'surname',
   'phone',
   'email',
   'gender',
@@ -22,6 +23,8 @@ const POSITIONS = new Set(['teacher', 'secretary']);
 export interface WorkerRow {
   lineNumber: number;
   fullName: string;
+  /** Their starting password. From the `surname` column, or the name's last word when it is blank. */
+  surname: string;
   phone: string;
   email: string;
   gender: 'male' | 'female' | null;
@@ -318,6 +321,9 @@ export function validateWorkerCsv(
     valid.push({
       lineNumber,
       fullName,
+      // Falls back to the last word of the name when the column is blank, which is right for a name
+      // written given-name-first. A file that knows better fills the column and overrides it.
+      surname: optional(columnAt(row, 'surname')) ?? suggestSurname(fullName),
       phone: normalisePhone(phoneRaw),
       email,
       gender: genderRaw === 'male' || genderRaw === 'female' ? genderRaw : null,
@@ -389,7 +395,7 @@ export function previewImport(
  * downloadable template leaves it blank — see `workerCsvTemplate`.
  */
 export const WORKER_EXAMPLE_ROW =
-  'Grace Adeyemi,08030000002,grace.adeyemi@example.com,female,no,Adults A,teacher';
+  'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,Adults A,teacher';
 
 /**
  * What each column means, in the words of someone filling in a spreadsheet.
@@ -399,6 +405,10 @@ export const WORKER_EXAMPLE_ROW =
  */
 export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]> = [
   ['full_name', 'Required. As it should appear on the roster.'],
+  [
+    'surname',
+    'Optional. Their starting password, so they can sign in before the invitation arrives. Left blank, the last word of the full name is used — fill it in when the name is written surname first.',
+  ],
   [
     'phone',
     'Required. Nigerian mobile — this is how they sign in. A spreadsheet drops the leading zero, which is fine; format the column as text if it turns into 2.3E+12.',
@@ -422,7 +432,7 @@ export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]>
 export function workerCsvTemplate(): string {
   return [
     WORKER_COLUMNS.join(','),
-    'Grace Adeyemi,08030000002,grace.adeyemi@example.com,female,no,,',
-    'Musa Danjuma,08030000003,musa.danjuma@example.com,male,yes,,',
+    'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,,',
+    'Musa Danjuma,Danjuma,08030000003,musa.danjuma@example.com,male,yes,,',
   ].join('\n');
 }

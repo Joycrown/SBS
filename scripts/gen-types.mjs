@@ -262,6 +262,13 @@ async function introspect(connectionString) {
       '        Returns: undefined;',
       '      };',
       '      my_class_ids: { Args: never; Returns: string[] };',
+      // Declared here rather than in the output file: this block is written from scratch on every
+      // run, so anything added to database.types.ts by hand is silently lost the next time.
+      '      /**',
+      '       * Profile, roles, assignment, active year and current quarter in one round trip. `Json`',
+      '       * rather than a row shape: it composes a jsonb object, and core.ts narrows it where read.',
+      '       */',
+      '      session_bootstrap: { Args: { on_date: string }; Returns: Json };',
       '      session_is_open: { Args: { session_date: string }; Returns: boolean };',
       '    };',
     );

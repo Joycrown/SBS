@@ -16,10 +16,16 @@
   # NEXT_PUBLIC_ENVIRONMENT is the worst offender: its value is the word "production", which the
   # scanner then finds in the zod enum that validates it, in `=== 'production'`, and in prose.
   #
+  # NEXT_PUBLIC_TODAY_OVERRIDE is the same shape of problem. Its value is a date, so setting it to a
+  # Sunday makes every mention of that Sunday look like a leaked secret — the example in a script's
+  # usage comment, and the fixtures in sessionAccess.test.ts, which have to name real Sundays to
+  # test a rule about Sundays. Nothing is exposed: the value is a date, and it is compiled into the
+  # browser bundle by design.
+  #
   # Exempted by key rather than by path, so every genuinely secret value — the service role key,
   # the database password, the LiveKit secret, the Resend key, CRON_SECRET — stays scanned
   # everywhere in the repository.
-  SECRETS_SCAN_OMIT_KEYS = "NEXT_PUBLIC_ENVIRONMENT,NEXT_PUBLIC_SUPABASE_URL,NEXT_PUBLIC_SUPABASE_ANON_KEY,NEXT_PUBLIC_LIVEKIT_URL,EMAIL_FROM,EMAIL_REPLY_TO,APP_URL"
+  SECRETS_SCAN_OMIT_KEYS = "NEXT_PUBLIC_ENVIRONMENT,NEXT_PUBLIC_SUPABASE_URL,NEXT_PUBLIC_SUPABASE_ANON_KEY,NEXT_PUBLIC_LIVEKIT_URL,NEXT_PUBLIC_TODAY_OVERRIDE,EMAIL_FROM,EMAIL_REPLY_TO,APP_URL"
 
 # The Next.js runtime. Handles SSR, route handlers and middleware; without it only static files
 # would be served and every API route would 404.

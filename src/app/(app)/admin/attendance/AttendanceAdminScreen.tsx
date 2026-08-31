@@ -22,6 +22,7 @@ import { MARKABLE_LABEL, nextMarkableDay } from '@/lib/domain/attendanceWindow';
 import { ATTENDANCE_LABEL } from '@/lib/domain/labels';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import { cn } from '@/lib/utils/cn';
+import { useSession } from '@/components/layout/SessionProvider';
 import { useAttendanceDay } from '../workforce/useAttendanceDay';
 
 /**
@@ -35,28 +36,36 @@ import { useAttendanceDay } from '../workforce/useAttendanceDay';
 export function AttendanceAdminScreen() {
   const repository = useMemo(() => getRepository(), []);
   const { notify } = useToast();
+  const { session } = useSession();
 
   const [rows, setRows] = useState<WorkforceRow[] | null>(null);
-  const [schoolYearId, setSchoolYearId] = useState('');
   const [search, setSearch] = useState('');
   const [busyId, setBusyId] = useState<Uuid | null>(null);
   const [isBulkSaving, setBulkSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  /*
+   * The year comes from the shell rather than being fetched and then held in state.
+   *
+   * Holding it in state made this screen three round trips deep: the year had to arrive before
+   * `schoolYearId` was set, and only then could `useAttendanceDay` start its own reads. Taking it
+   * from the session means the roster and the day's attendance are both requested on first render,
+   * in parallel.
+   */
+  const schoolYearId = session?.schoolYearId ?? '';
 
   const attendance = useAttendanceDay(schoolYearId);
 
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const year = await repository.getActiveSchoolYear();
-      if (year === null) throw new Error('No active school year');
+      if (schoolYearId === '') throw new Error('No active school year');
 
-      setSchoolYearId(year.id);
-      setRows(await repository.listWorkforceRows(year.id));
+      setRows(await repository.listWorkforceRows(schoolYearId));
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'the workforce'));
     }
-  }, [repository]);
+  }, [repository, schoolYearId]);
 
   useEffect(() => {
     void load();
@@ -150,6 +159,8 @@ export function AttendanceAdminScreen() {
 
   return (
     <div className="space-y-3">
+      {/* The pass queue lives on its own screen now, where the sidebar badge points. Deciding the
+          same request in two places invites acting on it twice. */}
       <Card className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

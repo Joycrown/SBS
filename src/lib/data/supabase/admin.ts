@@ -15,6 +15,7 @@ import type {
   RegisterGrid,
   ReshuffleCandidateRow,
   ScoreRanking,
+  VisitorByClassRow,
   WorkforceReportRow,
 } from '@/lib/data/repository';
 import {
@@ -30,6 +31,7 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { isFrequentlyAbsent } from '@/lib/domain/absence';
+import { getActiveSchoolYear } from './core';
 import { CONVERSION_THRESHOLD, invalidateReferenceCache, today } from './shared';
 
 export async function updateYearAllowances(
@@ -651,13 +653,10 @@ export async function getAdminOverview(
   client: Client,
   on: DateOnly,
 ): Promise<AdminOverview | null> {
-  const yearRow = unwrapMaybe(
-    await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
-    'Loading the active school year',
-  );
-  if (yearRow === null) return null;
-
-  const year = toSchoolYear(yearRow);
+  // Through the cached read rather than its own query: the shell has just loaded the same row to
+  // render the sidebar, so on the dashboard — the first screen anyone opens — this trip is free.
+  const year = await getActiveSchoolYear(client);
+  if (year === null) return null;
 
   const [quarterResult, classResult, categoryResult] = await Promise.all([
     client
@@ -1239,6 +1238,120 @@ async function unwrapAll(query: PromiseLike<unknown>, context: string): Promise<
   const result = (await query) as { data: unknown[] | null; error: { message: string } | null };
   if (result.error !== null) throw new Error(`${context}: ${result.error.message}`);
   return result.data ?? [];
+}
+
+/**
+ * Visitors per class per quarter.
+ *
+ * Driven from `visitor_attendance` rather than from `visitors`, because a guest's class is decided by
+ * the Sunday they attended: the register they appear on belongs to a class, and that is where they
+ * were actually received. `visitors.class_id` records where they were first captured, which is the
+ * same thing in the ordinary case and wrong for anyone who visited two classes.
+ *
+ * A quarter with no visitors produces no row. Listing every class against every quarter would bury
+ * the classes that did receive guests in a table mostly of zeroes.
+ */
+export async function listVisitorsByClass(
+  client: Client,
+  schoolYearId: Uuid,
+  quarterId?: Uuid,
+): Promise<VisitorByClassRow[]> {
+  let marks = client
+    .from('visitor_attendance')
+    .select(
+      'visitor_id, visitors!inner(id, converted_student_id), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id, categories!inner(name)))',
+    )
+    .eq('class_sessions.classes.school_year_id', schoolYearId)
+    // Absent visitors were expected but did not come, so they are not guests the class received.
+    .neq('attendance', 'absent');
+
+  if (quarterId !== undefined) marks = marks.eq('class_sessions.quarter_id', quarterId);
+
+  const [rows, quarterRows] = await Promise.all([
+    unwrapAll(marks, 'Loading visitor attendance'),
+    unwrapAll(
+      client.from('quarters').select('id, label').eq('school_year_id', schoolYearId).order('ordinal'),
+      'Loading quarters',
+    ),
+  ]);
+
+  const quarterLabels = new Map(
+    (quarterRows as Array<{ id: string; label: string }>).map((row) => [row.id, row.label]),
+  );
+
+  interface Group {
+    classId: Uuid;
+    className: string;
+    categoryName: string;
+    quarterId: Uuid;
+    /** Visits per visitor, so the conversion threshold can be judged per person. */
+    visits: Map<string, { count: number; isConverted: boolean }>;
+  }
+
+  const groups = new Map<string, Group>();
+
+  for (const row of rows) {
+    const mark = row as {
+      visitor_id: string;
+      visitors: { converted_student_id: string | null };
+      class_sessions: {
+        quarter_id: string | null;
+        class_id: string;
+        classes: { name: string; categories: { name: string } };
+      };
+    };
+
+    const session = mark.class_sessions;
+    if (session.quarter_id === null) continue;
+
+    const key = `${session.class_id}:${session.quarter_id}`;
+    let group = groups.get(key);
+
+    if (group === undefined) {
+      group = {
+        classId: session.class_id,
+        className: session.classes.name,
+        categoryName: session.classes.categories.name,
+        quarterId: session.quarter_id,
+        visits: new Map(),
+      };
+      groups.set(key, group);
+    }
+
+    // Counted once each: a visitor who came four Sundays is one guest, not four.
+    const existing = group.visits.get(mark.visitor_id);
+    if (existing === undefined) {
+      group.visits.set(mark.visitor_id, {
+        count: 1,
+        isConverted: mark.visitors.converted_student_id !== null,
+      });
+    } else {
+      existing.count += 1;
+    }
+  }
+
+  return [...groups.values()]
+    .map<VisitorByClassRow>((group) => {
+      const visitors = [...group.visits.values()];
+
+      return {
+        classId: group.classId,
+        className: group.className,
+        categoryName: group.categoryName,
+        quarterId: group.quarterId,
+        quarterLabel: quarterLabels.get(group.quarterId) ?? 'Unknown quarter',
+        received: visitors.length,
+        enrolled: visitors.filter((visitor) => visitor.isConverted).length,
+        // Due a decision: they have come often enough to be asked, and have not been.
+        awaitingConversion: visitors.filter(
+          (visitor) => !visitor.isConverted && visitor.count >= CONVERSION_THRESHOLD,
+        ).length,
+      };
+    })
+    .sort(
+      (a, b) =>
+        a.quarterLabel.localeCompare(b.quarterLabel) || a.className.localeCompare(b.className),
+    );
 }
 
 /** The students behind a quarter's absence figure, most absences first. */

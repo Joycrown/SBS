@@ -10,12 +10,19 @@ import {
   GraduationCap,
   LayoutDashboard,
   Mic,
+  Ticket,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
 import { APP_NAME, CHURCH_SHORT_NAME } from '@/lib/config/church';
-import { activeNavHref, groupNavItems, type NavIcon, type NavItem } from '@/lib/domain/navigation';
+import {
+  activeNavHref,
+  groupNavItems,
+  type NavHref,
+  type NavIcon,
+  type NavItem,
+} from '@/lib/domain/navigation';
 import { cn } from '@/lib/utils/cn';
 
 const ICONS: Record<NavIcon, typeof LayoutDashboard> = {
@@ -27,6 +34,7 @@ const ICONS: Record<NavIcon, typeof LayoutDashboard> = {
   prep: Mic,
   calendar: CalendarDays,
   reports: FileBarChart,
+  passes: Ticket,
   attendance: UserCheck,
 };
 
@@ -37,6 +45,8 @@ export interface SidebarProps {
   quarterLabel: string;
   isOpen: boolean;
   onClose: () => void;
+  /** Counts to show beside a destination, keyed by href. Absent or zero shows nothing. */
+  badges?: Partial<Record<NavHref, number>>;
 }
 
 export function Sidebar({
@@ -46,6 +56,7 @@ export function Sidebar({
   quarterLabel,
   isOpen,
   onClose,
+  badges,
 }: SidebarProps) {
   const activeHref = activeNavHref(pathname, items);
   const groups = groupNavItems(items);
@@ -112,6 +123,7 @@ export function Sidebar({
                 {group.items.map((item) => {
                   const Icon = ICONS[item.icon];
                   const isActive = item.href === activeHref;
+                  const count = badges?.[item.href] ?? 0;
 
                   return (
                     <li key={item.href}>
@@ -129,6 +141,19 @@ export function Sidebar({
                       >
                         <Icon aria-hidden className="h-[18px] w-[18px] shrink-0" />
                         <span className="truncate">{item.label}</span>
+                        {count > 0 ? (
+                          /* The count is read out with the label rather than left as a bare
+                             number, which a screen reader would announce without meaning. */
+                          <span
+                            aria-label={`${count} waiting`}
+                            className={cn(
+                              'ml-auto min-w-5 shrink-0 rounded-full px-1.5 py-0.5 text-center text-[11px] font-semibold tabular-nums',
+                              isActive ? 'bg-white/20 text-white' : 'bg-danger text-white',
+                            )}
+                          >
+                            {count > 99 ? '99+' : count}
+                          </span>
+                        ) : null}
                       </Link>
                     </li>
                   );

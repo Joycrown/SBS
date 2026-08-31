@@ -20,9 +20,11 @@ import { formatDate } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
 import { sessionLiveState } from '@/lib/domain/prep';
 import {
-  CLAIM_BLOCK_MESSAGE,
-  claimEligibility,
   daysUntilSession,
+  GRANT_CUTOFF_HOUR_LAGOS,
+  isPastGrantCutoff,
+  REQUEST_BLOCK_MESSAGE,
+  requestEligibility,
 } from '@/lib/domain/passRequest';
 
 export function MyPrepScreen() {
@@ -82,17 +84,23 @@ export function MyPrepScreen() {
     );
   }
 
-  const eligibility = claimEligibility({
+  const isPending = access.request?.status === 'requested';
+  const isApproved =
+    access.request?.status === 'granted' || access.request?.status === 'consumed';
+
+  const eligibility = requestEligibility({
     isAlwaysRemote: access.standing.isExempt,
-    remaining: access.standing.remaining,
-    alreadyClaimed: access.request !== null,
+    alreadyRequested: isPending,
+    alreadyApproved: isApproved,
     isCombinedSession: access.session.mode === 'combined',
+    isPastCutoff: isPastGrantCutoff(access.session.sessionDate),
   });
 
   const live = sessionLiveState(access.session);
   const daysLeft = daysUntilSession(access.session.sessionDate, TODAY);
-  // Their own claim can be given back; a Super Admin's grant is not theirs to remove.
-  const canRelease = access.request?.consumedAllowance === true && access.attendance === null;
+  // A pending request is theirs to withdraw. Once approved it was decided by someone else, and
+  // once they have attended on it the record explains why they were in the room.
+  const canRelease = isPending && access.attendance === null;
 
   return (
     <div className="space-y-3">
@@ -164,22 +172,29 @@ export function MyPrepScreen() {
               </span>
             </p>
 
-            {eligibility.canClaim ? (
+            {eligibility.canRequest ? (
               <>
-                {/* No deadline: these are the worker's own to use, so there is nothing to approve
-                    and nothing to close. */}
                 <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                   <CalendarClock aria-hidden className="h-3.5 w-3.5" />
-                  {daysLeft <= 0 ? 'This Thursday' : `In ${daysLeft} days`} — no approval needed
+                  {daysLeft <= 0 ? 'This Thursday' : `In ${daysLeft} days`} — a Super Admin approves
+                  by {GRANT_CUTOFF_HOUR_LAGOS}:00 on the day
                 </p>
+                {/* Said plainly when they have none left: the request is still worth making, but it
+                    depends on a Super Admin opening an extra rather than on their own allowance. */}
+                {access.standing.remaining <= 0 ? (
+                  <p className="mt-1.5 text-xs text-amber-800">
+                    You have used all of your own, so this asks for an extra. A Super Admin may open
+                    one, and each can open two a week.
+                  </p>
+                ) : null}
                 <Button className="mt-3" fullWidth onClick={() => setConfirming(true)}>
-                  Attend online this Thursday
+                  Request to attend online
                 </Button>
               </>
             ) : (
               <p className="mt-2 flex items-start gap-1.5 text-sm text-slate-600">
                 <AlertTriangle aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                {CLAIM_BLOCK_MESSAGE[eligibility.block ?? 'no_passes']}
+                {REQUEST_BLOCK_MESSAGE[eligibility.block ?? 'already_requested']}
               </p>
             )}
           </>
@@ -188,24 +203,41 @@ export function MyPrepScreen() {
 
       {access.request === null ? null : (
         <Card>
+          {/* Pending and approved are said differently. A request awaiting a decision grants no
+              access to the room, and calling it "Confirmed" would have someone expect to get in. */}
           <CardHeader
-            title="Attending online this Thursday"
-            subtitle={
-              access.request.consumedAllowance
-                ? 'Using one of your own'
-                : 'Opened for you by a Super Admin'
+            title={
+              isPending
+                ? 'Requested for this Thursday'
+                : 'Attending online this Thursday'
             }
-            action={<Badge tone="success">Confirmed</Badge>}
+            subtitle={
+              isPending
+                ? 'Waiting for a Super Admin to approve'
+                : access.request.consumedAllowance
+                  ? 'Using one of your own'
+                  : 'Opened for you by a Super Admin'
+            }
+            action={
+              isPending ? (
+                <Badge tone="warning">Pending</Badge>
+              ) : (
+                <Badge tone="success">Approved</Badge>
+              )
+            }
           />
           <div className="px-4 pb-4">
-            {access.request.consumedAllowance ? (
+            {isPending ? (
+              <p className="text-xs text-slate-500">
+                Nothing is reserved yet, and you cannot join the room until this is approved. Plan to
+                attend on site unless you hear otherwise.
+              </p>
+            ) : access.request.consumedAllowance ? (
               <p className="text-xs text-slate-500">
                 This one is spent whether or not you attend, so join if you can.
               </p>
             ) : (
-              <p className="text-xs text-slate-500">
-                This does not use one of your own.
-              </p>
+              <p className="text-xs text-slate-500">This does not use one of your own.</p>
             )}
 
             {canRelease ? (
@@ -219,16 +251,16 @@ export function MyPrepScreen() {
                   void repository
                     .releaseOnlineThursday(access.session.id, profileId)
                     .then(() => {
-                      notify('success', 'Given back. You are expected on site.');
+                      notify('success', 'Request withdrawn. You are expected on site.');
                       return load();
                     })
                     .catch((error: unknown) =>
-                      notify('error', saveFailureMessage(error, 'give that Thursday back')),
+                      notify('error', saveFailureMessage(error, 'withdraw that request')),
                     )
                     .finally(() => setReleasing(false));
                 }}
               >
-                Give it back — I will attend on site
+                Withdraw — I will attend on site
               </Button>
             ) : null}
           </div>
@@ -238,7 +270,7 @@ export function MyPrepScreen() {
       <Modal
         isOpen={isConfirming}
         onClose={() => setConfirming(false)}
-        title="Attend online this Thursday?"
+        title="Request to attend online?"
         footer={
           <>
             <Button variant="outline" size="sm" onClick={() => setConfirming(false)}>
@@ -250,32 +282,40 @@ export function MyPrepScreen() {
               onClick={() => {
                 setRequesting(true);
                 void repository
-                  .claimOnlineThursday(access.session.id, profileId)
+                  .requestOnlineThursday(access.session.id, profileId)
                   .then(() => {
-                    notify('success', 'You are set to attend online this Thursday');
+                    notify('success', 'Requested. A Super Admin will approve or decline it.');
                     setConfirming(false);
                     return load();
                   })
                   .catch((error: unknown) =>
-                    notify('error', saveFailureMessage(error, 'set that up')),
+                    notify('error', saveFailureMessage(error, 'send that request')),
                   )
                   .finally(() => setRequesting(false));
               }}
             >
-              Yes, use one
+              Send request
             </Button>
           </>
         }
       >
         <div className="space-y-2 text-sm text-slate-600">
-          <p>
-            This leaves you {Math.max(0, access.standing.remaining - 1)} of{' '}
-            {access.standing.allowance} for the rest of the school year.
-          </p>
-          {/* Stated before confirming, not after: it is spent whether or not they attend. */}
+          {access.standing.remaining > 0 ? (
+            <p>
+              If approved, this leaves you {Math.max(0, access.standing.remaining - 1)} of{' '}
+              {access.standing.allowance} for the rest of the school year.
+            </p>
+          ) : (
+            <p>
+              You have used all {access.standing.allowance} of your own, so this asks a Super Admin
+              to open an extra Thursday for you.
+            </p>
+          )}
+          {/* Nothing is spent by asking. Saying otherwise would discourage a request that costs
+              them nothing until someone decides on it. */}
           <p className="rounded-xl bg-warning-subtle px-3 py-2 text-xs text-amber-800">
-            This one is used whether or not you attend. You can give it back beforehand if your plans
-            change.
+            Nothing is used until a Super Admin approves it, and you cannot join the room before
+            then. Approvals close at {GRANT_CUTOFF_HOUR_LAGOS}:00 on the day.
           </p>
         </div>
       </Modal>

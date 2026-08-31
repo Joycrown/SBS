@@ -6,7 +6,13 @@ import { Button, Checkbox, Field, Input, Modal, Select, useToast } from '@/compo
 import { getRepository } from '@/lib/data/provider';
 import type { ClassWithContext, CreateWorkerInput } from '@/lib/data/repository';
 import type { ClassPosition, Gender } from '@/lib/data/types';
-import { formatPhone, isValidPhone, normalisePhone } from '@/lib/domain/credentials';
+import {
+  formatPhone,
+  isValidPhone,
+  normalisePhone,
+  suggestSurname,
+  surnamePassword,
+} from '@/lib/domain/credentials';
 import { POSITION_LABEL } from '@/lib/domain/labels';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
 
@@ -23,6 +29,9 @@ export interface NewWorkerModalProps {
 
 const EMPTY = {
   fullName: '',
+  surname: '',
+  /** True once the surname has been typed in, so the suggestion stops overwriting it. */
+  surnameEdited: false,
   phone: '',
   email: '',
   gender: '' as Gender | '',
@@ -96,6 +105,7 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
     try {
       const clash = await onCreate({
         fullName: draft.fullName.trim(),
+        surname: draft.surname.trim() === '' ? null : draft.surname.trim(),
         phone: normalisePhone(draft.phone),
         email,
         gender: draft.gender === '' ? null : draft.gender,
@@ -127,7 +137,7 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
       isOpen={isOpen}
       onClose={close}
       title="Add workforce member"
-      description="They receive an invitation by email and claim their own account"
+      description="They sign in with their phone and surname, and also receive an invitation by email"
       footer={
         <>
           <Button variant="outline" size="sm" onClick={close}>
@@ -155,7 +165,39 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
             name="fullName"
             value={draft.fullName}
             placeholder="Grace Adeyemi"
-            onChange={(event) => setDraft({ ...draft, fullName: event.target.value })}
+            onChange={(event) => {
+              const fullName = event.target.value;
+              // The surname is suggested from the name until it is edited, then left alone. Typing
+              // the name usually fills it correctly; a surname-first name is corrected by hand.
+              setDraft((current) => ({
+                ...current,
+                fullName,
+                surname: current.surnameEdited ? current.surname : suggestSurname(fullName),
+              }));
+            }}
+          />
+        </Field>
+
+        {/*
+         * Asked rather than inferred. Taking the last word of the full name assumes given-name-first,
+         * and "Ayoade Olaniyan" and "Olaniyan Ayoade" would otherwise get opposite passwords with no
+         * way for the app to know which was right.
+         */}
+        <Field
+          label="Surname"
+          hint={
+            surnamePassword(draft.surname) === null
+              ? 'Leave blank to send an invitation instead of setting a password'
+              : `Their password will be "${draft.surname.trim()}" — tell them to change it after signing in`
+          }
+        >
+          <Input
+            name="surname"
+            value={draft.surname}
+            placeholder="Adeyemi"
+            onChange={(event) =>
+              setDraft({ ...draft, surname: event.target.value, surnameEdited: true })
+            }
           />
         </Field>
 

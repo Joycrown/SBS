@@ -11,6 +11,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
+import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import { TODAY } from '@/lib/domain/clock';
@@ -27,6 +28,8 @@ interface LoadedState {
 
 export function ClassDashboard({ classId }: { classId: Uuid }) {
   const repository = useMemo(() => getRepository(), []);
+  const { session } = useSession();
+  const quarter = session?.quarter ?? null;
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -34,10 +37,14 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
     setLoadError(null);
 
     try {
-      const year = await repository.getActiveSchoolYear();
-      if (year === null) throw new Error('No active school year');
-
-      const quarter = await repository.getCurrentQuarter(year.id, TODAY);
+      /*
+       * The quarter comes from the session rather than being fetched here.
+       *
+       * This used to read the active year, then that year's current quarter, then finally the three
+       * reads below — three serial round trips where only the last needed to be. The shell has
+       * already resolved both, so the screen opens straight into the queries that are actually its
+       * own, and the whole load is one trip's worth of latency instead of three.
+       */
       if (quarter === null) throw new Error('No quarter for today');
 
       const [context, summary, visitors] = await Promise.all([
@@ -57,7 +64,7 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'the dashboard'));
     }
-  }, [classId, repository]);
+  }, [classId, quarter, repository]);
 
   useEffect(() => {
     void load();

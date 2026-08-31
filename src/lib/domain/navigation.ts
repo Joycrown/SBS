@@ -9,6 +9,7 @@ export type NavIcon =
   | 'prep'
   | 'calendar'
   | 'reports'
+  | 'passes'
   | 'attendance';
 
 /** Kept as a literal union so Next's typed routes can validate every nav destination. */
@@ -18,6 +19,7 @@ export type NavHref =
   | '/admin/students'
   | '/admin/workforce'
   | '/admin/attendance'
+  | '/admin/passes'
   | '/admin/year'
   | '/admin/reshuffle'
   | '/admin/reports'
@@ -84,6 +86,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: 'attendance',
     section: 'administration',
     roles: ['super_admin', 'admin'],
+  },
+  {
+    // Approving an online Thursday is the Super Admin's alone: an admin marks attendance, but
+    // spending the school's grant allowance is not theirs to do.
+    href: '/admin/passes',
+    label: 'Pass requests',
+    icon: 'passes',
+    section: 'administration',
+    roles: ['super_admin'],
   },
   {
     href: '/admin/year',

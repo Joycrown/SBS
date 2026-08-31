@@ -11,6 +11,7 @@ import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain
 import { OfflineBanner } from './OfflineBanner';
 import { PretendDateBanner } from './PretendDateBanner';
 import { Sidebar } from './Sidebar';
+import { usePendingPassRequests } from './usePendingPassRequests';
 import { useSession } from './SessionProvider';
 
 export interface AppShellProps {
@@ -50,6 +51,16 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
   const backHref = parentHref(pathname, items);
   const isPermitted = session !== null && canVisit(pathname, items);
 
+  /*
+   * Called before the early returns below, as hooks must be, and gated on the role rather than on
+   * the screen: only a Super Admin decides these, so nobody else opens a realtime channel for a
+   * count they would never be shown.
+   */
+  const pendingPasses = usePendingPassRequests(
+    session?.schoolYearId ?? '',
+    session?.roles.includes('super_admin') ?? false,
+  );
+
   // A role cannot reach every route, so land them somewhere they can rather than rendering a screen
   // with nothing active in the sidebar.
   useEffect(() => {
@@ -80,10 +91,33 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     };
   }, [isNavOpen]);
 
+  /*
+   * The first load of a tab, before the session is known.
+   *
+   * Only the first: the session is cached for the life of the tab, so navigating between pages does
+   * not come back through here. The chrome is drawn rather than a bare spinner, so the header and
+   * the page title appear immediately and the layout does not jump once the roles arrive — the
+   * sidebar is the one part that cannot be drawn yet, because which items it holds depends on them.
+   */
   if (!isReady) {
     return (
-      <div className="flex h-dvh items-center justify-center">
-        <Spinner label="Loading your account" />
+      <div data-viewport-locked className="flex h-dvh overflow-hidden">
+        <div className="hidden w-64 shrink-0 border-r border-slate-100 bg-white md:block" />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="border-b border-slate-100 bg-white/95">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <h1 className="truncate text-base font-bold text-slate-900">{title}</h1>
+                {subtitle === undefined ? null : (
+                  <p className="truncate text-xs text-slate-500">{subtitle}</p>
+                )}
+              </div>
+            </div>
+          </header>
+          <div className="flex flex-1 items-center justify-center">
+            <Spinner label="Loading your account" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -142,6 +176,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
         quarterLabel={session.quarterLabel}
         isOpen={isNavOpen}
         onClose={() => setNavOpen(false)}
+        badges={{ '/admin/passes': pendingPasses }}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">

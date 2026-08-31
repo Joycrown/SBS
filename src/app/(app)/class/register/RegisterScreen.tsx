@@ -13,6 +13,7 @@ import {
   useToast,
   type MarkTarget,
 } from '@/components/ui';
+import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import { TODAY } from '@/lib/domain/clock';
@@ -57,6 +58,8 @@ function toRowState(roster: readonly RosterRow[]): RegisterRowState[] {
 
 export function RegisterScreen({ classId }: { classId: Uuid }) {
   const repository = useMemo(() => getRepository(), []);
+  const { session: appSession } = useSession();
+  const schoolYearId = appSession?.schoolYearId ?? null;
   const { notify } = useToast();
 
   const [state, setState] = useState<LoadedState | null>(null);
@@ -83,10 +86,12 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
       setLoadError(null);
 
       try {
-        const year = await repository.getActiveSchoolYear();
-        if (year === null) throw new Error('No active school year');
+        // The year comes from the shell, which has already loaded it. Fetching it here first made
+        // the register four serial round trips deep before a single name could be drawn — on the
+        // one screen that is opened by every class, on a phone, every Sunday morning.
+        if (schoolYearId === null) throw new Error('No active school year');
 
-        const quarters = await repository.listQuarters(year.id);
+        const quarters = await repository.listQuarters(schoolYearId);
         const quarter = quarters[0];
         if (quarter === undefined) throw new Error('No quarters defined');
 
@@ -131,7 +136,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         setBusy(false);
       }
     },
-    [classId, repository],
+    [classId, repository, schoolYearId],
   );
 
   useEffect(() => {

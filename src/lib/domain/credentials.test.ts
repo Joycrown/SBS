@@ -3,6 +3,7 @@ import {
   checkPassword,
   formatPhone,
   isValidPassword,
+  surnamePassword,
   isValidPhone,
   normalisePhone,
   validateSignIn,
@@ -66,30 +67,42 @@ describe('formatPhone', () => {
 
 describe('checkPassword', () => {
   it('reports each rule independently', () => {
-    expect(checkPassword('short1')).toEqual({
-      hasMinLength: false,
-      hasLetter: true,
-      hasNumber: true,
-    });
-    expect(checkPassword('alllettersonly')).toEqual({
-      hasMinLength: true,
-      hasLetter: true,
-      hasNumber: false,
-    });
-    expect(checkPassword('12345678')).toEqual({
-      hasMinLength: true,
-      hasLetter: false,
-      hasNumber: true,
-    });
+    expect(checkPassword('ab')).toEqual({ hasMinLength: false, hasLetter: true });
+    expect(checkPassword('Adeyemi')).toEqual({ hasMinLength: true, hasLetter: true });
+    expect(checkPassword('12345678')).toEqual({ hasMinLength: true, hasLetter: false });
   });
 });
 
 describe('isValidPassword', () => {
-  it('requires eight characters with a letter and a number', () => {
+  /*
+   * A digit is deliberately no longer required, and the minimum is three.
+   *
+   * A new worker's starting password is their surname, which is letters only and often short, so a
+   * stricter rule would reject the very password the app generates.
+   */
+  it('requires three characters including a letter', () => {
     expect(isValidPassword('Sbs2026pass')).toBe(true);
-    expect(isValidPassword('shorty1')).toBe(false);
-    expect(isValidPassword('nonumbershere')).toBe(false);
+    expect(isValidPassword('Adeyemi')).toBe(true);
+    expect(isValidPassword('Ada')).toBe(true);
+    expect(isValidPassword('ab')).toBe(false);
     expect(isValidPassword('12345678')).toBe(false);
+  });
+});
+
+describe('surnamePassword', () => {
+  it('takes the last word of the name', () => {
+    expect(surnamePassword('Grace Adeyemi')).toBe('Adeyemi');
+    expect(surnamePassword('Olaniyan Ayoade Samuel')).toBe('Samuel');
+    expect(surnamePassword('  Musa   Danjuma  ')).toBe('Danjuma');
+  });
+
+  it('refuses names with nothing usable to take', () => {
+    // One word: there is no surname to distinguish from the given name.
+    expect(surnamePassword('Ayoade')).toBeNull();
+    // Shorter than the minimum, so it would be rejected as a password anyway.
+    expect(surnamePassword('Grace Ad')).toBeNull();
+    expect(surnamePassword('')).toBeNull();
+    expect(surnamePassword('Grace 123')).toBeNull();
   });
 });
 

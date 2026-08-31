@@ -1,4 +1,12 @@
-export const MIN_PASSWORD_LENGTH = 8;
+/*
+ * Lowered from 8 to accommodate a surname as a new worker's starting password.
+ *
+ * A deliberate trade: it applies to every password anyone chooses, not only the generated ones, so
+ * a worker may now keep a three-letter password indefinitely. Accepted because the church wants
+ * accounts usable the moment they are created, told to people verbally, without waiting on email.
+ * Supabase enforces nothing stricter, so this value is the only floor.
+ */
+export const MIN_PASSWORD_LENGTH = 3;
 
 /** Nigerian mobile numbers: 11 digits starting 070, 080, 081, 090 or 091. */
 const LOCAL_PATTERN = /^0[789][01]\d{8}$/;
@@ -47,20 +55,50 @@ export function formatPhone(raw: string): string {
 export interface PasswordCheck {
   hasMinLength: boolean;
   hasLetter: boolean;
-  hasNumber: boolean;
 }
 
 export function checkPassword(value: string): PasswordCheck {
   return {
     hasMinLength: value.length >= MIN_PASSWORD_LENGTH,
     hasLetter: /[a-zA-Z]/.test(value),
-    hasNumber: /\d/.test(value),
   };
 }
 
 export function isValidPassword(value: string): boolean {
   const check = checkPassword(value);
-  return check.hasMinLength && check.hasLetter && check.hasNumber;
+  return check.hasMinLength && check.hasLetter;
+}
+
+/**
+ * A worker's starting password, from the surname they were recorded under.
+ *
+ * Taken from a field of its own rather than inferred from the full name. Guessing meant taking the
+ * last word, which assumes given-name-first — and names here are as often written surname-first, so
+ * "Ayoade Olaniyan" and "Olaniyan Ayoade" would have produced opposite passwords with no way for the
+ * app to know which was right.
+ *
+ * Capitalisation is kept as entered: the worker is told this verbally and will type it as it appears
+ * on the roster.
+ *
+ * Returns null when there is nothing usable — blank, shorter than the minimum, or holding no letter.
+ * Callers fall back to the emailed invitation rather than setting a password nobody could be told.
+ */
+export function surnamePassword(surname: string | null | undefined): string | null {
+  const trimmed = surname?.trim() ?? '';
+
+  if (trimmed.length < MIN_PASSWORD_LENGTH) return null;
+  return /[a-zA-Z]/.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * A surname suggested from a full name, to prefill the field rather than decide it.
+ *
+ * The last word, which is right for a name written given-name-first. Only a starting point: the
+ * administrator sees it in an editable field and corrects it when the order is the other way round.
+ */
+export function suggestSurname(fullName: string): string {
+  const words = fullName.trim().split(/\s+/).filter((word) => word !== '');
+  return words.length < 2 ? '' : (words[words.length - 1] ?? '');
 }
 
 export type SignInError = 'phone_required' | 'phone_invalid' | 'password_required';

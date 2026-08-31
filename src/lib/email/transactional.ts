@@ -67,3 +67,55 @@ export function passwordResetEmail(input: { to: string; actionUrl: string }): Em
     postscript: 'Remember you sign in with your phone number, not this email address.',
   });
 }
+
+/**
+ * A pass request that was approved.
+ *
+ * The link goes to the prep room rather than a confirmation page: the useful thing to do with this
+ * news on Thursday is join, and the room re-checks eligibility anyway.
+ */
+export function passApprovedEmail(input: {
+  to: string;
+  fullName: string;
+  sessionDate: string;
+}): EmailMessage {
+  return compose({
+    to: input.to,
+    subject: `You can join prep online on ${input.sessionDate}`,
+    eyebrow: 'Online prep approved',
+    paragraphs: [
+      `Dear ${input.fullName},`,
+      `Your request to attend the preparatory class online on <strong>${input.sessionDate}</strong> has been approved.`,
+      'Join from the app on the day. Stay at least 20 minutes for your attendance to be recorded.',
+    ],
+    action: { label: 'Open the prep room', href: prepJoinUrl() },
+  });
+}
+
+/**
+ * A pass request that was declined.
+ *
+ * Says plainly that they are expected in person, because the alternative — silence, or a refusal
+ * with no consequence stated — leaves someone unsure whether to travel on Thursday. The reason is
+ * included when one was given and omitted rather than padded when it was not.
+ */
+export function passDeclinedEmail(input: {
+  to: string;
+  fullName: string;
+  sessionDate: string;
+  reason?: string | null;
+}): EmailMessage {
+  const reason = input.reason?.trim() ?? '';
+
+  return compose({
+    to: input.to,
+    subject: `Your online prep request for ${input.sessionDate}`,
+    eyebrow: 'Online prep not approved',
+    paragraphs: [
+      `Dear ${input.fullName},`,
+      `Your request to attend the preparatory class online on <strong>${input.sessionDate}</strong> was not approved this week.`,
+      ...(reason === '' ? [] : [`The reason given was: ${reason}`]),
+      'You are expected at the class in person. If that is not possible, speak to the Sunday Bible School administrator before Thursday.',
+    ],
+  });
+}

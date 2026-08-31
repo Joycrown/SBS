@@ -408,6 +408,34 @@ export async function listEnrollments(client: Client, studentId: Uuid): Promise<
   return rows.map(toEnrollment);
 }
 
+/**
+ * The open enrolment for many students at once, keyed by student.
+ *
+ * The CSV export used to call `listEnrollments` per student — 25 parallel queries for one page, and
+ * every one of them fetching that student's whole history to pick the single open row out of it.
+ * One query returning only the open rows does the same job.
+ */
+export async function listOpenEnrollments(
+  client: Client,
+  studentIds: readonly Uuid[],
+): Promise<Map<Uuid, Enrollment>> {
+  const open = new Map<Uuid, Enrollment>();
+  if (studentIds.length === 0) return open;
+
+  const rows = unwrap(
+    await client
+      .from('enrollments')
+      .select('*')
+      .in('student_id', [...studentIds])
+      .is('ended_on', null),
+    'Loading enrolment',
+  );
+
+  // A student holds at most one open enrolment per year, enforced by a unique index.
+  for (const row of rows) open.set(row.student_id, toEnrollment(row));
+  return open;
+}
+
 export async function enrollStudent(
   client: Client,
   studentId: Uuid,

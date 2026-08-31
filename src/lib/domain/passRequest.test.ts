@@ -1,24 +1,39 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CLAIM_BLOCK_MESSAGE,
+  APPROVAL_BLOCK_MESSAGE,
+  approvalEligibility,
   GRANTS_PER_ADMIN_PER_WEEK,
   GRANT_BLOCK_MESSAGE,
   GRANT_CUTOFF_HOUR_LAGOS,
-  claimEligibility,
   daysUntilSession,
   grantEligibility,
   isPastGrantCutoff,
-  type ClaimContext,
+  REQUEST_BLOCK_MESSAGE,
+  requestEligibility,
+  type ApprovalContext,
   type GrantContext,
+  type RequestContext,
 } from './passRequest';
 
-/** A worker with passes left, nothing claimed, on an ordinary Thursday. */
-function claim(overrides: Partial<ClaimContext> = {}): ClaimContext {
+/** A worker with passes left, nothing asked for yet, before the cutoff. */
+function ask(overrides: Partial<RequestContext & { remaining: number }> = {}): RequestContext {
   return {
     isAlwaysRemote: false,
-    remaining: 3,
-    alreadyClaimed: false,
+    alreadyRequested: false,
+    alreadyApproved: false,
     isCombinedSession: false,
+    isPastCutoff: false,
+    ...overrides,
+  };
+}
+
+/** A pending request from a worker with none of their own left, before the cutoff. */
+function approve(overrides: Partial<ApprovalContext> = {}): ApprovalContext {
+  return {
+    extrasByThisAdmin: 0,
+    isDecided: false,
+    workerRemaining: 0,
+    isPastCutoff: false,
     ...overrides,
   };
 }
@@ -34,49 +49,103 @@ function grant(overrides: Partial<GrantContext> = {}): GrantContext {
   };
 }
 
-describe('claimEligibility', () => {
-  it('lets a worker take one of their own without approval', () => {
-    expect(claimEligibility(claim())).toEqual({ canClaim: true, block: null });
+describe('requestEligibility', () => {
+  it('lets a worker with passes left ask', () => {
+    expect(requestEligibility(ask())).toEqual({ canRequest: true, block: null });
   });
 
-  it('has no deadline: the day of the session is still fine', () => {
-    // Nothing in the context is a date, which is the point — there is nothing to approve, so there
-    // is nothing to close.
-    expect(claimEligibility(claim({ remaining: 1 })).canClaim).toBe(true);
+  it('still lets someone with none left ask, so they can be given an extra', () => {
+    // Deliberately not a block: refusing here would leave a worker who has run out with no way to
+    // raise the need at all, and the approval step is where an extra is decided.
+    expect(requestEligibility(ask({ remaining: 0 })).canRequest).toBe(true);
   });
 
-  it('refuses an always-remote worker, who never spends one', () => {
-    expect(claimEligibility(claim({ isAlwaysRemote: true })).block).toBe('exempt');
+  it('refuses an always-remote worker, who never needs one', () => {
+    expect(requestEligibility(ask({ isAlwaysRemote: true })).block).toBe('exempt');
   });
 
   it('refuses when the whole workforce is already online', () => {
-    expect(claimEligibility(claim({ isCombinedSession: true })).block).toBe('combined_session');
+    expect(requestEligibility(ask({ isCombinedSession: true })).block).toBe('combined_session');
   });
 
-  it('refuses a second claim for the same Thursday', () => {
-    expect(claimEligibility(claim({ alreadyClaimed: true })).block).toBe('already_claimed');
+  it('refuses a second request for the same Thursday', () => {
+    expect(requestEligibility(ask({ alreadyRequested: true })).block).toBe('already_requested');
+    expect(requestEligibility(ask({ alreadyApproved: true })).block).toBe('already_approved');
   });
 
-  it('refuses once they are spent, and points at the administrator', () => {
-    const result = claimEligibility(claim({ remaining: 0 }));
-
-    expect(result.block).toBe('no_passes');
-    expect(CLAIM_BLOCK_MESSAGE.no_passes).toMatch(/Super Admin/);
+  it('refuses after the cutoff, since nobody could approve it', () => {
+    expect(requestEligibility(ask({ isPastCutoff: true })).block).toBe('past_cutoff');
   });
 
   it('reports the most fundamental reason first', () => {
-    // Exempt outranks everything: telling them they are out of passes would be misleading when
-    // they never needed one.
     expect(
-      claimEligibility(
-        claim({ isAlwaysRemote: true, remaining: 0, alreadyClaimed: true, isCombinedSession: true }),
+      requestEligibility(
+        ask({
+          isAlwaysRemote: true,
+          alreadyRequested: true,
+          isCombinedSession: true,
+          isPastCutoff: true,
+        }),
       ).block,
     ).toBe('exempt');
   });
 
   it('has a message for every reason', () => {
-    for (const block of ['exempt', 'no_passes', 'already_claimed', 'combined_session'] as const) {
-      expect(CLAIM_BLOCK_MESSAGE[block].length).toBeGreaterThan(0);
+    for (const block of [
+      'exempt',
+      'already_requested',
+      'already_approved',
+      'combined_session',
+      'past_cutoff',
+    ] as const) {
+      expect(REQUEST_BLOCK_MESSAGE[block].length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('approvalEligibility', () => {
+  it('approves a request from someone with their own left, without touching the cap', () => {
+    const result = approvalEligibility(approve({ workerRemaining: 3 }));
+
+    expect(result.canApprove).toBe(true);
+    expect(result.isExtra).toBe(false);
+  });
+
+  it('treats a request from someone with none left as an extra', () => {
+    expect(approvalEligibility(approve({ workerRemaining: 0 })).isExtra).toBe(true);
+  });
+
+  it('caps extras per administrator, but not ordinary approvals', () => {
+    // At the cap, an extra is refused...
+    expect(
+      approvalEligibility(
+        approve({ workerRemaining: 0, extrasByThisAdmin: GRANTS_PER_ADMIN_PER_WEEK }),
+      ).block,
+    ).toBe('admin_limit');
+
+    // ...while a pass the worker already owns still goes through. Rationing those would let an
+    // administrator run out of approvals for Thursdays that were never theirs to withhold.
+    expect(
+      approvalEligibility(
+        approve({ workerRemaining: 2, extrasByThisAdmin: GRANTS_PER_ADMIN_PER_WEEK }),
+      ).canApprove,
+    ).toBe(true);
+  });
+
+  it('refuses after the cutoff, before anything else', () => {
+    expect(
+      approvalEligibility(approve({ isPastCutoff: true, workerRemaining: 0, isDecided: true }))
+        .block,
+    ).toBe('past_cutoff');
+  });
+
+  it('refuses one already decided', () => {
+    expect(approvalEligibility(approve({ isDecided: true })).block).toBe('already_decided');
+  });
+
+  it('has a message for every reason', () => {
+    for (const block of ['past_cutoff', 'already_decided', 'admin_limit'] as const) {
+      expect(APPROVAL_BLOCK_MESSAGE[block].length).toBeGreaterThan(0);
     }
   });
 });

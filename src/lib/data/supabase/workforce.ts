@@ -489,6 +489,9 @@ export async function importWorkers(
       .insert(
         rows.map((row) => ({
           full_name: row.fullName,
+          // Trimmed to null: a blank would satisfy the column and then fail as a password, which
+          // reads as the activation having broken rather than the field being empty.
+          surname: row.surname?.trim() === '' ? null : (row.surname?.trim() ?? null),
           phone: row.phone,
           email: row.email,
           gender: row.gender ?? null,

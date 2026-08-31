@@ -1,6 +1,12 @@
 import { isProduction } from '@/lib/config/env';
 import { absenceLetter, type AbsenceStage } from '@/lib/email/pastoral';
-import { invitationEmail, passwordResetEmail, prepLinkEmail } from '@/lib/email/transactional';
+import {
+  invitationEmail,
+  passApprovedEmail,
+  passDeclinedEmail,
+  passwordResetEmail,
+  prepLinkEmail,
+} from '@/lib/email/transactional';
 import type { EmailMessage } from '@/lib/email/send';
 
 /**
@@ -13,6 +19,19 @@ const SAMPLES: Record<string, () => EmailMessage> = {
   'absence-3': () => absence(3),
   'absence-4': () => absence(4),
   'absence-5': () => absence(5),
+  'pass-approved': () =>
+    passApprovedEmail({
+      to: 'preview@example.com',
+      fullName: 'Grace Adeyemi',
+      sessionDate: '3 September 2026',
+    }),
+  'pass-declined': () =>
+    passDeclinedEmail({
+      to: 'preview@example.com',
+      fullName: 'Grace Adeyemi',
+      sessionDate: '3 September 2026',
+      reason: 'We need everyone in the room this week.',
+    }),
   invitation: () =>
     invitationEmail({
       to: 'preview@example.com',

@@ -7,6 +7,7 @@ import {
   Download,
   FileSpreadsheet,
   FileWarning,
+  KeyRound,
   MailWarning,
   Send,
   Upload,
@@ -29,6 +30,7 @@ import {
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import { describeSendGap, sendInvitations } from '@/lib/email/client';
+import { activateWorkers, describeActivation, type ActivationResult } from '@/lib/auth/activate';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { InvitationRow } from '@/lib/data/repository';
 import type { Profile } from '@/lib/data/types';
@@ -61,6 +63,8 @@ export function WorkerImportScreen() {
   // Whether the invitation emails actually went out. The workers exist either way, so this must not
   // read as a failed import — but claiming letters were sent when none were is worse.
   const [sendGap, setSendGap] = useState<string | null>(null);
+  /** How many imported workers were given a surname password, for the done screen. */
+  const [activation, setActivation] = useState<ActivationResult | null>(null);
   const [invitations, setInvitations] = useState<InvitationRow[]>([]);
 
   const loadInvitations = useCallback(async () => {
@@ -134,6 +138,24 @@ export function WorkerImportScreen() {
             <p className="mt-3 text-sm font-semibold text-slate-900">
               {created.length} {created.length === 1 ? 'worker' : 'workers'} imported
             </p>
+            {/* Stated because it is the one thing that has to be passed on by hand: each of these
+                people can sign in now, with their own surname, and nothing tells them so. */}
+            {activation === null || activation.activated === 0 ? null : (
+              <div className="mx-auto mt-3 max-w-md rounded-xl bg-primary-subtle p-3 text-left">
+                <p className="flex items-start gap-1.5 text-sm font-medium text-primary">
+                  <KeyRound aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                  {activation.activated} can sign in straight away
+                </p>
+                <p className="mt-1 text-sm text-slate-600">
+                  Their password is their surname, as it appears on the roster. Tell them to change
+                  it after their first sign-in.
+                </p>
+                {describeActivation(activation) === null ? null : (
+                  <p className="mt-1.5 text-xs text-slate-500">{describeActivation(activation)}</p>
+                )}
+              </div>
+            )}
+
             {/* The truth about the letters, rather than an assumption that they went. Everyone was
                 created either way, so a send failure is a follow-up action, not a failed import. */}
             {sendGap === null ? (
@@ -345,6 +367,12 @@ export function WorkerImportScreen() {
                   }
                   setCreated(outcome.created);
                   setStage('done');
+
+                  // Sign-ins first, so every imported worker can be given their surname as a
+                  // password without waiting on email. Reported on the done screen.
+                  void activateWorkers(outcome.created.map((profile) => profile.id)).then(
+                    (activation) => setActivation(activation),
+                  );
 
                   return sendInvitations(outcome.created.map((profile) => profile.id))
                     .then((result) => {

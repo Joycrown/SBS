@@ -16,7 +16,6 @@ export function PasswordRules({ value, className }: PasswordRulesProps) {
   const rules = [
     { met: check.hasMinLength, label: `At least ${MIN_PASSWORD_LENGTH} characters` },
     { met: check.hasLetter, label: 'Contains a letter' },
-    { met: check.hasNumber, label: 'Contains a number' },
   ];
 
   return (

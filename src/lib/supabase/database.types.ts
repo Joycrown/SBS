@@ -438,6 +438,7 @@ export type Database = {
           is_always_remote: boolean;
           is_active: boolean;
           created_at: string;
+          surname: string | null;
         };
         Insert: {
           id?: string;
@@ -449,6 +450,7 @@ export type Database = {
           is_always_remote?: boolean;
           is_active?: boolean;
           created_at?: string;
+          surname?: string | null;
         };
         Update: {
           id?: string;
@@ -460,6 +462,7 @@ export type Database = {
           is_always_remote?: boolean;
           is_active?: boolean;
           created_at?: string;
+          surname?: string | null;
         };
         Relationships: [];
       };
@@ -655,6 +658,27 @@ export type Database = {
         };
         Relationships: [];
       };
+      testing_clock: {
+        Row: {
+          id: boolean;
+          pretend_date: string;
+          reason: string;
+          set_at: string;
+        };
+        Insert: {
+          id?: boolean;
+          pretend_date: string;
+          reason: string;
+          set_at?: string;
+        };
+        Update: {
+          id?: boolean;
+          pretend_date?: string;
+          reason?: string;
+          set_at?: string;
+        };
+        Relationships: [];
+      };
       visitor_attendance: {
         Row: {
           id: string;
@@ -774,6 +798,11 @@ export type Database = {
         Returns: undefined;
       };
       my_class_ids: { Args: never; Returns: string[] };
+      /**
+       * Profile, roles, assignment, active year and current quarter in one round trip. `Json`
+       * rather than a row shape: it composes a jsonb object, and core.ts narrows it where read.
+       */
+      session_bootstrap: { Args: { on_date: string }; Returns: Json };
       session_is_open: { Args: { session_date: string }; Returns: boolean };
     };
     Enums: {

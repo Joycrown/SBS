@@ -14,8 +14,11 @@ import {
   Skeleton,
   useToast,
 } from '@/components/ui';
+import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import { describeSendGap, sendInvitations } from '@/lib/email/client';
+import { activateWorkers } from '@/lib/auth/activate';
+import { surnamePassword } from '@/lib/domain/credentials';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { WorkforceRow } from '@/lib/data/repository';
 import { cn } from '@/lib/utils/cn';
@@ -26,16 +29,26 @@ import { WorkerDetailCard } from './WorkerDetailCard';
 
 export function WorkforceScreen() {
   const repository = useMemo(() => getRepository(), []);
+  const { session } = useSession();
   const { notify } = useToast();
 
   const [rows, setRows] = useState<WorkforceRow[] | null>(null);
-  const [schoolYearId, setSchoolYearId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** Ticked for a bulk mark, kept separate from the one opened for its record. */
   const [tickedIds, setTickedIds] = useState<string[]>([]);
   const [isAdding, setAdding] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  /*
+   * The year comes from the shell rather than being fetched and then held in state.
+   *
+   * Holding it in state made this screen three round trips deep: the year had to arrive before
+   * `schoolYearId` was set, and only then could `useAttendanceDay` start its own reads. Taking it
+   * from the session means the roster and the day's attendance are both requested on first render,
+   * in parallel.
+   */
+  const schoolYearId = session?.schoolYearId ?? '';
 
   // Today's session, records and online list, loaded once for the panel and every worker card.
   // Called before the early returns below, as hooks must be.
@@ -44,15 +57,13 @@ export function WorkforceScreen() {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const year = await repository.getActiveSchoolYear();
-      if (year === null) throw new Error('No active school year');
+      if (schoolYearId === '') throw new Error('No active school year');
 
-      setSchoolYearId(year.id);
-      setRows(await repository.listWorkforceRows(year.id));
+      setRows(await repository.listWorkforceRows(schoolYearId));
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'the workforce'));
     }
-  }, [repository]);
+  }, [repository, schoolYearId]);
 
   useEffect(() => {
     void load();
@@ -248,16 +259,27 @@ export function WorkforceScreen() {
             return 'That email address already belongs to someone on the workforce.';
           }
 
-          const gap = describeSendGap(
-            await sendInvitations(outcome.created.map((profile) => profile.id)),
-          );
+          const ids = outcome.created.map((profile) => profile.id);
 
-          // They are on the workforce either way; the toast says whether the letter went with them.
+          // A sign-in first, so the worker can be told their password on the spot, then the letter
+          // as a second route in. Both run regardless of the other's outcome.
+          const [activation, sendResult] = await Promise.all([
+            activateWorkers(ids),
+            sendInvitations(ids),
+          ]);
+
+          const gap = describeSendGap(sendResult);
+          const password = surnamePassword(input.surname);
+
+          // They are on the workforce either way. The password is stated in the toast because it is
+          // the one thing the administrator has to pass on verbally.
           notify(
-            gap === null ? 'success' : 'info',
-            gap === null
-              ? `${input.fullName} added. Their invitation is on its way.`
-              : `${input.fullName} added. ${gap}`,
+            'success',
+            activation.activated > 0 && password !== null
+              ? `${input.fullName} added. Their password is "${password}" — tell them to change it after signing in.`
+              : gap === null
+                ? `${input.fullName} added. Their invitation is on its way.`
+                : `${input.fullName} added. ${gap}`,
           );
           await load();
           return null;

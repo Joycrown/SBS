@@ -89,6 +89,26 @@ export function cachedRead<T>(client: Client, key: string, read: () => Promise<T
   return pending;
 }
 
+/**
+ * Files a row the caller already holds, so the next `cachedRead` for it costs nothing.
+ *
+ * `session_bootstrap` returns the active year and the current quarter as part of its one round trip,
+ * but it does not go through `cachedRead`, so without this the first screen to call
+ * `getActiveSchoolYear` would fetch a row the shell was already holding. Seeding it here is what
+ * makes that call free rather than merely cached from the second caller onwards.
+ *
+ * Same constraint as `cachedRead`: only for rows a screen reads but never writes.
+ */
+export function seedCachedRead<T>(client: Client, key: string, value: T): void {
+  let cache = referenceCaches.get(client);
+  if (cache === undefined) {
+    cache = new Map();
+    referenceCaches.set(client, cache);
+  }
+
+  cache.set(key, { value: Promise.resolve(value), storedAt: Date.now() });
+}
+
 /** Drops cached reference data, so a write that changes it is visible immediately. */
 export function invalidateReferenceCache(client: Client): void {
   referenceCaches.delete(client);

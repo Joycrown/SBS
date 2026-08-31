@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Coins, Download, FileBarChart, Mic, Trophy, UserX, Users } from 'lucide-react';
+import { Coins, Download, FileBarChart, Mic, Trophy, UserPlus, UserX, Users } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -28,6 +28,7 @@ import type {
   OfferingSummaryRow,
   QuarterReportRow,
   ScoreRanking,
+  VisitorByClassRow,
   WorkforceReportRow,
 } from '@/lib/data/repository';
 import type { Category, Quarter, SchoolYear } from '@/lib/data/types';
@@ -36,7 +37,7 @@ import { formatNaira } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { downloadCsv, toCsv } from '@/lib/utils/csvExport';
 
-type Report = 'year' | 'rankings' | 'offering' | 'absences' | 'workforce';
+type Report = 'year' | 'rankings' | 'offering' | 'absences' | 'workforce' | 'visitors';
 
 interface LoadedState {
   year: SchoolYear;
@@ -48,6 +49,7 @@ interface LoadedState {
   byQuarter: QuarterReportRow[];
   absences: FrequentAbsenceRow[];
   workforce: WorkforceReportRow[];
+  visitors: VisitorByClassRow[];
 }
 
 export function ReportsScreen() {
@@ -97,12 +99,13 @@ export function ReportsScreen() {
       const scope = classId !== '' ? { classId } : categoryId !== '' ? { categoryId } : {};
       const quarter = quarterId === '' ? undefined : quarterId;
 
-      const [rankings, offering, byQuarter, absences, workforce] = await Promise.all([
+      const [rankings, offering, byQuarter, absences, workforce, visitors] = await Promise.all([
         repository.listScoreRankings(scope, quarter),
         repository.listOfferingSummary(year.id, quarter),
         repository.listQuarterReport(year.id),
         repository.listFrequentAbsences(year.id, quarter),
         repository.listWorkforceReport(year.id, quarter),
+        repository.listVisitorsByClass(year.id, quarter),
       ]);
 
       setState({
@@ -115,6 +118,7 @@ export function ReportsScreen() {
         byQuarter,
         absences,
         workforce,
+        visitors,
       });
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'reports'));
@@ -174,6 +178,23 @@ export function ReportsScreen() {
         ]),
       ),
       'sbs-score-rankings.csv',
+    );
+  }
+
+  function exportVisitors(rows: readonly VisitorByClassRow[]): void {
+    downloadCsv(
+      toCsv(
+        ['class', 'category', 'quarter', 'visitors_received', 'visitors_enrolled', 'to_follow_up'],
+        rows.map((row) => [
+          row.className,
+          row.categoryName,
+          row.quarterLabel,
+          String(row.received),
+          String(row.enrolled),
+          String(row.awaitingConversion),
+        ]),
+      ),
+      'sbs-visitors-by-class.csv',
     );
   }
 
@@ -317,6 +338,7 @@ export function ReportsScreen() {
           items={[
             { value: 'year', label: 'By quarter', count: state.byQuarter.length },
             { value: 'rankings', label: 'Score rankings', count: state.rankings.length },
+            { value: 'visitors', label: 'Visitors by class', count: state.visitors.length },
             { value: 'absences', label: 'Frequent absence', count: state.absences.length },
             { value: 'workforce', label: 'Workforce', count: state.workforce.length },
             { value: 'offering', label: 'Offering', count: state.offering.length },
@@ -383,6 +405,82 @@ export function ReportsScreen() {
                         <span className="text-slate-400">—</span>
                       ) : (
                         <Badge tone="warning">{row.studentsFrequentlyAbsent}</Badge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </Card>
+      ) : null}
+
+      {report === 'visitors' ? (
+        <Card className="overflow-hidden">
+          <CardHeader
+            title="Visitors by class"
+            subtitle={
+              quarterId === ''
+                ? 'Every quarter · guests received and how many stayed'
+                : 'Guests received and how many stayed'
+            }
+            action={
+              <Button
+                variant="outline"
+                onClick={() => exportVisitors(state.visitors)}
+                disabled={state.visitors.length === 0}
+              >
+                <Download aria-hidden className="h-4 w-4" />
+                Export
+              </Button>
+            }
+          />
+          {state.visitors.length === 0 ? (
+            <EmptyState
+              icon={<UserPlus className="h-5 w-5" />}
+              title="No visitors recorded"
+              description={
+                quarterId === ''
+                  ? 'No class has recorded a visitor this year yet.'
+                  : 'No class recorded a visitor in that quarter.'
+              }
+            />
+          ) : (
+            <Table caption="Visitors received and enrolled, by class and quarter">
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell isPinned>Class</TableHeaderCell>
+                  <TableHeaderCell>Quarter</TableHeaderCell>
+                  <TableHeaderCell>Received</TableHeaderCell>
+                  <TableHeaderCell>Enrolled</TableHeaderCell>
+                  <TableHeaderCell className="text-right">To follow up</TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {state.visitors.map((row) => (
+                  <TableRow key={`${row.classId}-${row.quarterId}`}>
+                    <TableCell isPinned className="font-medium">
+                      {row.className}
+                      <span className="ml-1.5 text-xs font-normal text-slate-400">
+                        {row.categoryName}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-slate-500">{row.quarterLabel}</TableCell>
+                    <TableCell>{row.received}</TableCell>
+                    <TableCell>
+                      {row.enrolled === 0 ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <Badge tone="success">{row.enrolled}</Badge>
+                      )}
+                    </TableCell>
+                    {/* Guests who have come often enough to be asked and have not been. This is the
+                        column that turns the report into an action rather than a tally. */}
+                    <TableCell className="text-right">
+                      {row.awaitingConversion === 0 ? (
+                        <span className="text-slate-400">—</span>
+                      ) : (
+                        <Badge tone="warning">{row.awaitingConversion}</Badge>
                       )}
                     </TableCell>
                   </TableRow>

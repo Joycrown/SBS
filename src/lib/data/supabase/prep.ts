@@ -4,6 +4,7 @@ import type {
   PassRequest,
   PrepAttendance,
   PrepSession,
+  Profile,
   SundayAttendance,
   Uuid,
 } from '@/lib/data/types';
@@ -12,11 +13,19 @@ import {
   toPassRequest,
   toPrepAttendance,
   toPrepSession,
+  toProfile,
   toSundayAttendance,
 } from '@/lib/supabase/mappers';
 import { GRANT_CUTOFF_HOUR_LAGOS, isPastGrantCutoff } from '@/lib/domain/passRequest';
-import { embedded, unwrap, unwrapMaybe, type Client } from '@/lib/supabase/typed';
-import { prepStanding, requireActingProfileId } from './shared';
+import {
+  embedded,
+  unwrap,
+  unwrapMaybe,
+  RepositoryError,
+  type Client,
+  type Row,
+} from '@/lib/supabase/typed';
+import { prepStanding, prepStandings, requireActingProfileId } from './shared';
 
 export async function listPrepSessions(
   client: Client,
@@ -280,10 +289,17 @@ export async function getPrepRoomAccess(
   const request = unwrapMaybe(requestResult, 'Loading your pass');
   const attendance = unwrapMaybe(attendanceResult, 'Loading your attendance');
 
-  // Eligibility is decided here rather than in the browser: always-remote, a pass for this week, or
-  // a session the whole workforce attends online.
-  const canJoin =
-    profile.is_always_remote || session.mode === 'combined' || request !== null;
+  /*
+   * Eligibility is decided here rather than in the browser: always-remote, an approved pass for this
+   * week, or a session the whole workforce attends online.
+   *
+   * The status is checked, not merely the row's existence. A request awaiting approval is a row in
+   * this table too, and letting one through would make the approval step decorative.
+   */
+  const isApproved =
+    request !== null && (request.status === 'granted' || request.status === 'consumed');
+
+  const canJoin = profile.is_always_remote || session.mode === 'combined' || isApproved;
 
   return {
     session: toPrepSession(session),
@@ -304,7 +320,7 @@ export async function getPrepRoomAccess(
  * Nothing is approved: the allowance is theirs, so this records the decision rather than asking for
  * one. `granted` on creation, because it is granted the moment it is made.
  */
-export async function claimOnlineThursday(
+export async function requestOnlineThursday(
   client: Client,
   prepSessionId: Uuid,
   profileId: Uuid,
@@ -324,29 +340,149 @@ export async function claimOnlineThursday(
 
   const standing = await getPrepStanding(client, profileId, session.school_year_id);
   if (standing.isExempt) {
-    throw new Error('You attend online every week, so you never need to use one.');
-  }
-  if (standing.remaining <= 0) {
-    throw new Error(
-      'You have used all your online Thursdays. A Super Admin can open one more for you.',
-    );
+    throw new Error('You attend online every week, so you never need to ask.');
   }
 
+  /*
+   * Inserted as `requested`, not `granted`. The worker is asking; a Super Admin decides.
+   *
+   * `consumed_allowance` is left at its default of true and settled on approval, when the worker's
+   * remaining allowance is known. Deciding it here would be a guess: they may spend the allowance
+   * between asking and being approved.
+   *
+   * A spent allowance is not refused. Someone with none left may still ask, and the approval step
+   * decides whether to open an extra for them.
+   */
   const row = unwrap(
     await client
       .from('pass_requests')
       .insert({
         prep_session_id: prepSessionId,
         profile_id: profileId,
-        status: 'granted',
+        status: 'requested',
         consumed_allowance: true,
       })
       .select('*')
       .single(),
-    'Taking an online Thursday',
+    'Requesting an online Thursday',
   );
 
   return toPassRequest(row);
+}
+
+/**
+ * Approves a request, deciding on the way whether it costs the worker an allowance.
+ *
+ * An approval for someone with Thursdays of their own spends one. For someone with none left it is
+ * an extra, which costs no allowance and counts against the approving administrator's weekly cap —
+ * the same cap the old grant flow enforced, and still enforced by a trigger rather than trusted here.
+ */
+export async function approvePassRequest(
+  client: Client,
+  requestId: Uuid,
+  approvedBy: Uuid,
+): Promise<PassRequest> {
+  const request = unwrapMaybe(
+    await client
+      .from('pass_requests')
+      .select('id, status, profile_id, prep_session_id, prep_sessions!inner(session_date, school_year_id)')
+      .eq('id', requestId)
+      .maybeSingle(),
+    'Loading the request',
+  );
+  if (request === null) throw new Error('That request could not be found.');
+  if (request.status !== 'requested') {
+    throw new Error('That request has already been decided.');
+  }
+
+  const session = embedded<{ session_date: string; school_year_id: Uuid }>(request.prep_sessions);
+
+  if (isPastGrantCutoff(session.session_date)) {
+    throw new Error(
+      `Approvals close at ${GRANT_CUTOFF_HOUR_LAGOS}:00 on the day of the session. This Thursday is closed.`,
+    );
+  }
+
+  const standing = await getPrepStanding(client, request.profile_id, session.school_year_id);
+  const isExtra = standing.remaining <= 0;
+
+  const row = unwrap(
+    await client
+      .from('pass_requests')
+      .update({
+        status: 'granted',
+        consumed_allowance: !isExtra,
+        // Recorded only for an extra: that is what the per-administrator cap counts, and the
+        // trigger enforcing it keys off this column being set.
+        granted_by: isExtra ? approvedBy : null,
+      })
+      .eq('id', requestId)
+      .eq('status', 'requested')
+      .select('*')
+      .single(),
+    'Approving the request',
+  );
+
+  return toPassRequest(row);
+}
+
+/**
+ * Declines a request by removing it.
+ *
+ * Deleted rather than kept as a status: the unique key is one row per worker per session, so a
+ * declined row would block them asking again after a conversation. Nothing is lost — the audit log
+ * records the deletion.
+ */
+export async function declinePassRequest(client: Client, requestId: Uuid): Promise<void> {
+  unwrap(
+    await client
+      .from('pass_requests')
+      .delete()
+      .eq('id', requestId)
+      .eq('status', 'requested')
+      .select('id'),
+    'Declining the request',
+  );
+}
+
+/** Requests awaiting a decision for one Thursday, for the Super Admin's queue. */
+export async function listPendingPassRequests(
+  client: Client,
+  prepSessionId: Uuid,
+): Promise<Array<{ request: PassRequest; profile: Profile; remaining: number }>> {
+  const rows = unwrap(
+    await client
+      .from('pass_requests')
+      /*
+       * The relationship is named, not left to be inferred.
+       *
+       * `pass_requests` has two foreign keys to `profiles` — the worker who asked, and the
+       * administrator who approved an extra — so a bare `profiles!inner(*)` is ambiguous and
+       * PostgREST refuses the query outright. This one wants the worker.
+       */
+      .select(
+        '*, profiles!pass_requests_profile_id_fkey!inner(*), prep_sessions!inner(school_year_id)',
+      )
+      .eq('prep_session_id', prepSessionId)
+      .eq('status', 'requested')
+      .order('requested_at'),
+    'Loading pass requests',
+  );
+  if (rows.length === 0) return [];
+
+  const schoolYearId = embedded<{ school_year_id: Uuid }>(rows[0]?.prep_sessions).school_year_id;
+  const profiles = rows.map((row) => toProfile(embedded<Row<'profiles'>>(row.profiles)));
+  const standings = await prepStandings(client, profiles, schoolYearId);
+
+  return rows.map((row, index) => {
+    const profile = profiles[index];
+    return {
+      request: toPassRequest(row),
+      // Index-safe: profiles is built from the same array in the same order.
+      profile: profile as Profile,
+      remaining: standings.get(profile?.id ?? '')?.remaining ?? 0,
+    };
+  });
 }
 
 /**
@@ -518,4 +654,29 @@ export async function markSundayAttendance(
   );
 
   return toSundayAttendance(row);
+}
+
+/**
+ * How many requests are waiting on a decision for the next Thursday.
+ *
+ * Counted rather than fetched: the sidebar badge needs a number, and loading every pending row with
+ * its profile to take `.length` would pull the whole queue on every screen.
+ */
+export async function countPendingPassRequests(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<number> {
+  const session = await getNextPrepSession(client, schoolYearId, on);
+  if (session === null) return 0;
+
+  const { count, error } = await client
+    .from('pass_requests')
+    .select('id', { count: 'exact', head: true })
+    .eq('prep_session_id', session.id)
+    .eq('status', 'requested');
+
+  if (error !== null) throw new RepositoryError('Counting pass requests', error);
+
+  return count ?? 0;
 }

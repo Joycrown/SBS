@@ -11,6 +11,21 @@ const inter = Inter({
 
 const DESCRIPTION = `${SCHOOL_NAME} records for ${CHURCH_NAME}: enrolment, weekly registers, visitors, workforce attendance and the Thursday online preparatory class.`;
 
+/**
+ * The Supabase origin, for the preconnect below. Referenced literally so Next inlines it, and
+ * parsed rather than interpolated so a malformed value yields no tag instead of a broken one.
+ */
+const SUPABASE_ORIGIN: string | null = (() => {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (url === undefined || url === '') return null;
+
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+})();
+
 export const metadata: Metadata = {
   // metadataBase resolves the relative image paths below into the absolute URLs that Open Graph
   // requires. Without it Next warns and social previews fall back to no image at all.
@@ -54,6 +69,22 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={inter.variable}>
+      <head>
+        {/*
+         * Opens the connection to Supabase while the page is still parsing.
+         *
+         * Every screen's first query is to this origin, and it cannot start until DNS, the TCP
+         * handshake and the TLS negotiation have all completed — which on mobile data is a few
+         * hundred milliseconds before a single byte of the query is sent. Doing it here overlaps
+         * that setup with parsing and hydration instead of paying it after them.
+         */}
+        {SUPABASE_ORIGIN === null ? null : (
+          <>
+            <link rel="preconnect" href={SUPABASE_ORIGIN} crossOrigin="anonymous" />
+            <link rel="dns-prefetch" href={SUPABASE_ORIGIN} />
+          </>
+        )}
+      </head>
       <body>{children}</body>
     </html>
   );

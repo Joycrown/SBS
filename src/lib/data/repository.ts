@@ -197,6 +197,14 @@ export interface WorkerDetail {
 
 export interface CreateWorkerInput {
   fullName: string;
+  /**
+   * The surname, which becomes their starting password.
+   *
+   * Given rather than inferred: taking the last word of the full name assumes given-name-first, and
+   * names here are as often written the other way round. Omitted, the worker gets no password and
+   * claims their account by invitation instead.
+   */
+  surname?: string | null;
   phone: string;
   email: string;
   gender?: Gender | null;
@@ -286,6 +294,26 @@ export interface OfferingSummaryRow {
   categoryName: string;
   sundays: number;
   total: number;
+}
+
+/**
+ * One class's visitors for a quarter, for judging where guests arrive and where they stay.
+ *
+ * `received` and `enrolled` answer different questions and are both reported: a class may draw many
+ * guests and convert none, which is invisible if only one figure is shown.
+ */
+export interface VisitorByClassRow {
+  classId: Uuid;
+  className: string;
+  categoryName: string;
+  quarterId: Uuid;
+  quarterLabel: string;
+  /** Guests who attended at least once, counted once each however many Sundays they came. */
+  received: number;
+  /** Of those, how many became students. */
+  enrolled: number;
+  /** Guests who have reached the conversion threshold but are still visitors. */
+  awaitingConversion: number;
 }
 
 /** One quarter of a year at a glance, for the year-by-year report. */
@@ -416,6 +444,20 @@ export interface SessionUser {
   assignment: ClassAssignment | null;
 }
 
+/**
+ * Everything the app shell needs, resolved in one round trip.
+ *
+ * Grouped into a single result rather than exposed as separate reads because every one of them was
+ * on the critical path of every page load, chained behind the one before it.
+ */
+export interface SessionBootstrap {
+  user: SessionUser;
+  year: SchoolYear | null;
+  quarter: Quarter | null;
+  /** The signed-in worker's own class, when they have one. `assignments` is not populated. */
+  assignedClass: ClassWithContext | null;
+}
+
 export interface CreateSchoolYearInput {
   label: string;
   /** First Sunday of the year; the whole calendar is generated from it. */
@@ -448,6 +490,9 @@ export interface CommitReshuffleInput {
 
 export interface Repository {
   getSessionUser(): Promise<SessionUser | null>;
+
+  /** The shell's whole context in one call. Preferred over the reads it composes. */
+  getSessionBootstrap(today: DateOnly): Promise<SessionBootstrap | null>;
 
   getActiveSchoolYear(): Promise<SchoolYear | null>;
   listSchoolYears(): Promise<SchoolYear[]>;
@@ -494,6 +539,13 @@ export interface Repository {
   getRegisterGrid(classId: Uuid, quarterId: Uuid, today: DateOnly): Promise<RegisterGrid>;
   listScoreRankings(scope: { classId?: Uuid; categoryId?: Uuid }, quarterId?: Uuid): Promise<ScoreRanking[]>;
   listOfferingSummary(schoolYearId: Uuid, quarterId?: Uuid): Promise<OfferingSummaryRow[]>;
+  /**
+   * Visitors per class per quarter: how many each class received, and how many it converted.
+   *
+   * One row per class per quarter in which that class saw a guest. Classes with no visitors in a
+   * quarter are omitted rather than listed as zero, so the table shows where guests actually went.
+   */
+  listVisitorsByClass(schoolYearId: Uuid, quarterId?: Uuid): Promise<VisitorByClassRow[]>;
   /** Every quarter of a year with its visitor, enrolment and absence figures. */
   listQuarterReport(schoolYearId: Uuid): Promise<QuarterReportRow[]>;
   /** The students behind a quarter's absence figure, so the number can be acted on. */
@@ -568,6 +620,8 @@ export interface Repository {
     today: DateOnly,
   ): Promise<ClassSessionSummary[]>;
   listEnrollments(studentId: Uuid): Promise<Enrollment[]>;
+  /** Open enrolments for many students in one query, keyed by student id. */
+  listOpenEnrollments(studentIds: readonly Uuid[]): Promise<Map<Uuid, Enrollment>>;
   enrollStudent(studentId: Uuid, classId: Uuid): Promise<Enrollment>;
   endEnrollment(enrollmentId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
   getStudentTotals(studentId: Uuid, quarterId?: Uuid): Promise<StudentScoreTotals>;
@@ -619,10 +673,26 @@ export interface Repository {
   listPassRequests(prepSessionId: Uuid): Promise<PassRequest[]>;
   getNextPrepSession(schoolYearId: Uuid, today: DateOnly): Promise<PrepSession | null>;
   getPrepRoomAccess(profileId: Uuid, prepSessionId: Uuid): Promise<PrepRoomAccess | null>;
-  /** Takes one of the worker's own online Thursdays. Needs no approval. */
-  claimOnlineThursday(prepSessionId: Uuid, profileId: Uuid): Promise<PassRequest>;
-  /** Gives back an unspent claim, so a worker who changes their mind is not charged for it. */
+  /**
+   * Asks to attend this Thursday online. Created as `requested`: it reserves nothing and grants no
+   * room access until a Super Admin approves it.
+   */
+  requestOnlineThursday(prepSessionId: Uuid, profileId: Uuid): Promise<PassRequest>;
+  /** Withdraws a request that has not been decided, so a worker who changes their mind may. */
   releaseOnlineThursday(prepSessionId: Uuid, profileId: Uuid): Promise<void>;
+  /**
+   * Approves a request. Decides on the way whether it spends the worker's own allowance or opens an
+   * extra, which is what the per-administrator cap counts.
+   */
+  approvePassRequest(requestId: Uuid, approvedBy: Uuid): Promise<PassRequest>;
+  /** Declines a request, removing it so the worker may ask again after a conversation. */
+  declinePassRequest(requestId: Uuid): Promise<void>;
+  /** Requests awaiting a decision for one Thursday, with each worker's remaining allowance. */
+  listPendingPassRequests(
+    prepSessionId: Uuid,
+  ): Promise<Array<{ request: PassRequest; profile: Profile; remaining: number }>>;
+  /** Just the count, for the sidebar badge: the queue itself is only loaded on its own screen. */
+  countPendingPassRequests(schoolYearId: Uuid, on: DateOnly): Promise<number>;
   /** Opens a Thursday for someone who has used all of their own. Capped per administrator. */
   grantExtraPass(prepSessionId: Uuid, profileId: Uuid, grantedBy: Uuid): Promise<PassRequest>;
   /** Grants issued for this session by one administrator, against their own weekly cap. */

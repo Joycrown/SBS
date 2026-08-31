@@ -10,7 +10,9 @@ export interface InvitationSendResult {
  * Separate from creating them on purpose: the people are on the workforce either way, and a screen
  * must not report failure — or worse, unwind the import — because a mail server was briefly down.
  */
-export async function sendInvitations(profileIds: readonly string[]): Promise<InvitationSendResult> {
+export async function sendInvitations(
+  profileIds: readonly string[],
+): Promise<InvitationSendResult> {
   const response = await fetch('/api/invitations/send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -40,4 +42,39 @@ export function describeSendGap(result: InvitationSendResult): string | null {
   }
 
   return `${undelivered} of ${result.sent + undelivered} invitations could not be emailed. Resend them from the invitations list.`;
+}
+
+/**
+ * Tells the requester what was decided.
+ *
+ * Never throws. The decision is already saved by the time this runs, so a mail failure must not
+ * surface as though the approval itself had failed — it is reported separately, or not at all.
+ */
+export async function notifyPassDecision(input: {
+  /**
+   * The worker and the Thursday, rather than the request.
+   *
+   * Declining deletes the request row, so identifying the letter by it meant a decline could never
+   * be emailed — and it forced the send to happen before the decision was saved. These two outlive
+   * the decision, so the order no longer matters.
+   */
+  profileId: string;
+  prepSessionId: string;
+  approved: boolean;
+  reason?: string | null;
+}): Promise<'sent' | 'skipped' | 'failed'> {
+  try {
+    const response = await fetch('/api/pass-requests/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+
+    if (!response.ok) return 'failed';
+
+    const body = (await response.json()) as { status?: string };
+    return body.status === 'sent' ? 'sent' : body.status === 'skipped' ? 'skipped' : 'failed';
+  } catch {
+    return 'failed';
+  }
 }
