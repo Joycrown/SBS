@@ -1,4 +1,3 @@
-import { isProduction } from '@/lib/config/env';
 import { absenceLetter, type AbsenceStage } from '@/lib/email/pastoral';
 import {
   accountReadyEmail,
@@ -56,9 +55,14 @@ function absence(stage: AbsenceStage): EmailMessage {
   return absenceLetter({ to: 'preview@example.com', firstName: 'Adebayo', stage });
 }
 
+/*
+ * Reachable in every environment, production included.
+ *
+ * Nothing here sends: each template is composed from the hardcoded sample data above and returned as
+ * HTML or text. There is no recipient, no Resend call and no record touched, so the worst a reader
+ * can do is see what a letter looks like — which is the point of it.
+ */
 export function GET(request: Request): Response {
-  if (isProduction()) return new Response('Not found', { status: 404 });
-
   const { searchParams } = new URL(request.url);
   const name = searchParams.get('template');
 

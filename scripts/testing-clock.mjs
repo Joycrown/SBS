@@ -43,11 +43,18 @@ if (dbUrl === undefined) {
 const environment =
   process.env.NEXT_PUBLIC_ENVIRONMENT ?? readEnvValue('.env.local', 'NEXT_PUBLIC_ENVIRONMENT');
 
-// Refused outright against a production database. A pretend date there would date real records to
-// a Sunday that has not happened and reopen registers meant to be closed.
+/*
+ * Allowed in production, matching the app's own clock — but said out loud first.
+ *
+ * The refusal used to live here. It was lifted deliberately so the register can be exercised before
+ * the school year begins on the only deployment there is. What is warned about is real: a register
+ * saved under this date is a real register on a real Sunday, in the only database there is.
+ */
 if (environment === 'production' && argument !== 'status' && argument !== 'clear') {
-  console.error('Refusing to set a pretend date while NEXT_PUBLIC_ENVIRONMENT is production.');
-  process.exit(1);
+  console.warn(
+    'Warning: NEXT_PUBLIC_ENVIRONMENT is production. Anything recorded under this date is real ' +
+      'data on a Sunday that has not happened. Run `clear` as soon as testing is done.\n',
+  );
 }
 
 const { default: pg } = await import('pg');
