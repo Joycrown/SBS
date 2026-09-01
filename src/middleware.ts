@@ -9,7 +9,7 @@ import { NextResponse, type NextRequest } from 'next/server';
  * which page someone is shown.
  */
 
-const PUBLIC_PATHS = ['/', '/login', '/claim', '/reset-password'];
+const PUBLIC_PATHS = ['/', '/login', '/reset-password'];
 
 /**
  * How much life an access token must have left to be taken at face value.

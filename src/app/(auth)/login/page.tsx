@@ -1,10 +1,14 @@
 import { Suspense } from 'react';
-import Link from 'next/link';
 import { AuthShell } from '@/components/layout/AuthShell';
 import { LoginForm } from './LoginForm';
 
 export const metadata = { title: 'Sign in' };
 
+/**
+ * No "claim your account" link any more: an account is created with its password already set — the
+ * worker's surname — so there is nothing to claim. The footer instead says the one thing someone who
+ * cannot get in actually needs to know.
+ */
 export default function LoginPage() {
   return (
     <AuthShell
@@ -12,10 +16,8 @@ export default function LoginPage() {
       description="Sunday Bible School records"
       footer={
         <>
-          Invited but not set up?{' '}
-          <Link href="/claim" className="font-medium text-primary hover:underline">
-            Claim your account
-          </Link>
+          New to the workforce? Your password is your surname. If it does not work, ask the Sunday
+          Bible School administrator.
         </>
       }
     >

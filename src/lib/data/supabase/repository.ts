@@ -213,6 +213,12 @@ export class SupabaseRepository implements Repository {
   setAdminRole: Repository['setAdminRole'] = (profileId, isAdmin) =>
     workforce.setAdminRole(this.client, profileId, isAdmin);
 
+  listAdministrators: Repository['listAdministrators'] = () =>
+    workforce.listAdministrators(this.client);
+
+  removeAdminRole: Repository['removeAdminRole'] = (profileId, role) =>
+    workforce.removeAdminRole(this.client, profileId, role);
+
   listClassWorkforce: Repository['listClassWorkforce'] = (classId) =>
     workforce.listClassWorkforce(this.client, classId);
 

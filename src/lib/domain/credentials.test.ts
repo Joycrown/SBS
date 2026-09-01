@@ -3,6 +3,7 @@ import {
   checkPassword,
   formatPhone,
   isValidPassword,
+  suggestSurname,
   surnamePassword,
   isValidPhone,
   normalisePhone,
@@ -90,19 +91,45 @@ describe('isValidPassword', () => {
 });
 
 describe('surnamePassword', () => {
-  it('takes the last word of the name', () => {
-    expect(surnamePassword('Grace Adeyemi')).toBe('Adeyemi');
-    expect(surnamePassword('Olaniyan Ayoade Samuel')).toBe('Samuel');
-    expect(surnamePassword('  Musa   Danjuma  ')).toBe('Danjuma');
+  /*
+   * Takes the surname it is given rather than parsing a full name.
+   *
+   * The name is no longer picked apart: "Ayoade Olaniyan" and "Olaniyan Ayoade" are the same two
+   * names in opposite orders, and no rule can tell which is the surname. The person entering the
+   * record says, and this only decides whether what they said is usable as a password.
+   */
+  it('uses the surname as entered, capitalisation and all', () => {
+    expect(surnamePassword('Adeyemi')).toBe('Adeyemi');
+    expect(surnamePassword('  Danjuma  ')).toBe('Danjuma');
+    expect(surnamePassword('eze')).toBe('eze');
   });
 
-  it('refuses names with nothing usable to take', () => {
-    // One word: there is no surname to distinguish from the given name.
-    expect(surnamePassword('Ayoade')).toBeNull();
-    // Shorter than the minimum, so it would be rejected as a password anyway.
-    expect(surnamePassword('Grace Ad')).toBeNull();
+  it('refuses anything unusable as a password', () => {
+    // Shorter than the minimum, so signing in with it would be refused anyway.
+    expect(surnamePassword('Ad')).toBeNull();
     expect(surnamePassword('')).toBeNull();
-    expect(surnamePassword('Grace 123')).toBeNull();
+    expect(surnamePassword('   ')).toBeNull();
+    expect(surnamePassword(null)).toBeNull();
+    expect(surnamePassword(undefined)).toBeNull();
+    // No letter at all: a password of digits is not a name anyone was told.
+    expect(surnamePassword('123')).toBeNull();
+  });
+});
+
+describe('suggestSurname', () => {
+  /*
+   * A suggestion, not a decision. It fills the field so the common case needs no typing, and the
+   * administrator corrects it when the name is written surname first.
+   */
+  it('offers the last word of the name', () => {
+    expect(suggestSurname('Grace Adeyemi')).toBe('Adeyemi');
+    expect(suggestSurname('Olaniyan Ayoade Samuel')).toBe('Samuel');
+    expect(suggestSurname('  Musa   Danjuma  ')).toBe('Danjuma');
+  });
+
+  it('offers nothing for a single-word name, since there is no surname to pick', () => {
+    expect(suggestSurname('Ayoade')).toBe('');
+    expect(suggestSurname('')).toBe('');
   });
 });
 

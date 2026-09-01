@@ -7,6 +7,7 @@ import type {
   Uuid,
 } from '@/lib/data/types';
 import type {
+  AdministratorRow,
   CreateWorkerInput,
   InvitationRow,
   WorkerDetail,
@@ -412,6 +413,83 @@ export async function setAdminRole(
       'Removing the admin role',
     );
   }
+
+  return listProfileRoles(client, profileId);
+}
+
+/**
+ * Everyone holding an administrative role, for the administrators screen.
+ *
+ * Both roles in one query. `super_admin` and `admin` are separate rows in `profile_roles`, so a
+ * person holding both appears once per role — which is what the screen shows, since each is removed
+ * on its own.
+ */
+export async function listAdministrators(client: Client): Promise<AdministratorRow[]> {
+  const rows = unwrap(
+    await client
+      .from('profile_roles')
+      .select('role, granted_at, profiles!inner(*)')
+      .in('role', ['super_admin', 'admin']),
+    'Loading administrators',
+  );
+
+  const superAdminCount = rows.filter((row) => row.role === 'super_admin').length;
+
+  return rows
+    .map<AdministratorRow>((row) => ({
+      profile: toProfile(embedded<Row<'profiles'>>(row.profiles)),
+      role: row.role,
+      grantedAt: row.granted_at,
+      superAdminCount,
+    }))
+    // Super Admins first, then by name: the more powerful role is the one worth seeing at a glance.
+    .sort(
+      (a, b) =>
+        (a.role === 'super_admin' ? 0 : 1) - (b.role === 'super_admin' ? 0 : 1) ||
+        a.profile.fullName.localeCompare(b.profile.fullName),
+    );
+}
+
+/**
+ * Takes an administrative role away.
+ *
+ * Refuses `workforce`, which is not administrative and is what makes someone a member of the school
+ * at all — removing it through this door would quietly cut them off from their own class.
+ *
+ * The last-Super-Admin rule is enforced here as well as on the screen. A button can be worked
+ * around; this cannot, and an app with no Super Admin has no way back to having one.
+ */
+export async function removeAdminRole(
+  client: Client,
+  profileId: Uuid,
+  role: AppRole,
+): Promise<AppRole[]> {
+  if (role !== 'super_admin' && role !== 'admin') {
+    throw new Error('Only an administrative role can be removed here.');
+  }
+
+  if (role === 'super_admin') {
+    const supers = unwrap(
+      await client.from('profile_roles').select('profile_id').eq('role', 'super_admin'),
+      'Counting Super Admins',
+    );
+
+    if (supers.length <= 1) {
+      throw new Error(
+        'The last Super Admin cannot be removed. Make someone else a Super Admin first.',
+      );
+    }
+  }
+
+  unwrap(
+    await client
+      .from('profile_roles')
+      .delete()
+      .eq('profile_id', profileId)
+      .eq('role', role)
+      .select('role'),
+    'Removing the role',
+  );
 
   return listProfileRoles(client, profileId);
 }

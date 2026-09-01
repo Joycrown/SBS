@@ -1,7 +1,7 @@
 import { isProduction } from '@/lib/config/env';
 import { absenceLetter, type AbsenceStage } from '@/lib/email/pastoral';
 import {
-  invitationEmail,
+  accountReadyEmail,
   passApprovedEmail,
   passDeclinedEmail,
   passwordResetEmail,
@@ -32,12 +32,11 @@ const SAMPLES: Record<string, () => EmailMessage> = {
       sessionDate: '3 September 2026',
       reason: 'We need everyone in the room this week.',
     }),
-  invitation: () =>
-    invitationEmail({
+  'account-ready': () =>
+    accountReadyEmail({
       to: 'preview@example.com',
       fullName: 'Grace Adeyemi',
       phone: '08030000002',
-      expiryDays: 14,
     }),
   'prep-link': () =>
     prepLinkEmail({

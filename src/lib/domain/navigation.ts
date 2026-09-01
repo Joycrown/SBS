@@ -9,7 +9,9 @@ export type NavIcon =
   | 'prep'
   | 'calendar'
   | 'reports'
+  | 'account'
   | 'passes'
+  | 'shield'
   | 'attendance';
 
 /** Kept as a literal union so Next's typed routes can validate every nav destination. */
@@ -23,12 +25,14 @@ export type NavHref =
   | '/admin/year'
   | '/admin/reshuffle'
   | '/admin/reports'
+  | '/admin/administrators'
   | '/class'
   | '/class/register'
   | '/class/students'
   | '/class/history'
   | '/me/attendance'
-  | '/me/prep';
+  | '/me/prep'
+  | '/me/account';
 
 export type NavSection = 'administration' | 'class' | 'personal';
 
@@ -117,6 +121,19 @@ export const NAV_ITEMS: readonly NavItem[] = [
     section: 'administration',
     roles: ['super_admin'],
   },
+  /*
+   * Last in the section, and Super Admin only.
+   *
+   * It administers the administrators rather than the school, so it is the least-used screen here —
+   * and the one an attendance admin must never see, since it is where their own role is taken away.
+   */
+  {
+    href: '/admin/administrators',
+    label: 'Administrators',
+    icon: 'shield',
+    section: 'administration',
+    roles: ['super_admin'],
+  },
   {
     href: '/class',
     label: 'Overview',
@@ -167,6 +184,18 @@ export const NAV_ITEMS: readonly NavItem[] = [
     href: '/me/prep',
     label: 'Prep class',
     icon: 'prep',
+    section: 'personal',
+    roles: ['super_admin', 'admin', 'workforce'],
+  },
+  /*
+   * Everyone, whatever else they do. An account is created with the surname as its password, so
+   * every worker begins with one somebody else chose and knows — there has to be somewhere to
+   * change it that does not involve losing access first and asking for a reset link.
+   */
+  {
+    href: '/me/account',
+    label: 'Your account',
+    icon: 'account',
     section: 'personal',
     roles: ['super_admin', 'admin', 'workforce'],
   },

@@ -11,6 +11,8 @@ import {
   LayoutDashboard,
   Mic,
   Ticket,
+  UserCog,
+  ShieldCheck,
   UserCheck,
   Users,
   X,
@@ -34,6 +36,8 @@ const ICONS: Record<NavIcon, typeof LayoutDashboard> = {
   prep: Mic,
   calendar: CalendarDays,
   reports: FileBarChart,
+  account: UserCog,
+  shield: ShieldCheck,
   passes: Ticket,
   attendance: UserCheck,
 };

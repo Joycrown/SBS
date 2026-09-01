@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { absenceLetter } from './pastoral';
-import { invitationEmail } from './transactional';
+import { accountReadyEmail } from './transactional';
 
 beforeAll(() => {
   // Composing a template must not need send credentials, only somewhere for its links to point.
@@ -13,14 +13,14 @@ describe('one letterform, many letters', () => {
 
     expect(message.html).toContain('Pastor D.B. Ilori');
     expect(message.html).toContain('Resident Pastor');
-    expect(message.html).not.toContain('Claim your account');
+    expect(message.html).not.toContain('Sign in');
   });
 
   it('gives transactional mail a button and no signature', () => {
     const message = invite();
 
-    expect(message.html).toContain('Claim your account');
-    expect(message.html).toContain('Workforce invitation');
+    expect(message.html).toContain('Sign in');
+    expect(message.html).toContain('Workforce account');
     expect(message.html).not.toContain('Pastor D.B. Ilori');
   });
 
@@ -49,7 +49,7 @@ describe('plain-text half', () => {
   });
 
   it('carries the link, since a text reader cannot click a button', () => {
-    expect(invite().text).toContain('https://sbs.example.com/claim');
+    expect(invite().text).toContain('https://sbs.example.com/login');
   });
 });
 
@@ -63,10 +63,9 @@ describe('preheader', () => {
 });
 
 function invite() {
-  return invitationEmail({
+  return accountReadyEmail({
     to: 'a@example.com',
     fullName: 'Grace Adeyemi',
     phone: '08030000002',
-    expiryDays: 14,
   });
 }

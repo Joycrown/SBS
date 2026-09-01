@@ -93,11 +93,12 @@ function linkBase(): string {
 }
 
 /**
- * No token in the link: the claim flow authenticates by the phone number on the invited person's
- * own record, so the URL carries nothing secret and cannot leak an account by being forwarded.
+ * The sign-in page. No token, and nothing secret: the letter tells a worker their account exists
+ * and that their password is their surname, so a forwarded link gets a reader no further than a
+ * form they cannot fill in.
  */
-export function claimUrl(): string {
-  return `${linkBase()}/claim`;
+export function signInUrl(): string {
+  return `${linkBase()}/login`;
 }
 
 /**

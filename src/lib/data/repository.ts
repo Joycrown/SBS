@@ -177,6 +177,20 @@ export interface WorkforceRow {
   sundaySessionCount: number;
 }
 
+/** One administrative role held by one person, for the administrators screen. */
+export interface AdministratorRow {
+  profile: Profile;
+  role: AppRole;
+  grantedAt: string;
+  /**
+   * How many Super Admins exist in total, carried on every row.
+   *
+   * The screen needs it to decide whether a Super Admin row may be removed, and returning it here
+   * saves a second count that could disagree with the list it is shown beside.
+   */
+  superAdminCount: number;
+}
+
 export interface WorkerDetail {
   profile: Profile;
   /** Their class this year, or null when unassigned. */
@@ -636,6 +650,15 @@ export interface Repository {
   unassignFromClass(profileId: Uuid): Promise<void>;
   /** Every role a worker holds, so the screen can show and change them. */
   listProfileRoles(profileId: Uuid): Promise<AppRole[]>;
+  /** Everyone holding `super_admin` or `admin`, one row per person per role. */
+  listAdministrators(): Promise<AdministratorRow[]>;
+  /**
+   * Takes an administrative role away.
+   *
+   * Refuses the last `super_admin`: granting that role has no screen, so an app without one cannot
+   * get another back without a database session.
+   */
+  removeAdminRole(profileId: Uuid, role: AppRole): Promise<AppRole[]>;
   /**
    * Grants or revokes the `admin` role, which permits marking workforce attendance and nothing
    * else. Super Admin is never granted here — that is a deliberate act at the database.

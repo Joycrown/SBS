@@ -33,9 +33,8 @@ describe('safeNext', () => {
     expect(safeNext('evil.example')).toBeNull();
   });
 
-  it('refuses the auth pages, so signing in cannot bounce back to sign-in', () => {
+  it('refuses the sign-in page, so signing in cannot bounce back to sign-in', () => {
     expect(safeNext('/login')).toBeNull();
     expect(safeNext('/login?next=/admin')).toBeNull();
-    expect(safeNext('/claim/abc')).toBeNull();
   });
 });

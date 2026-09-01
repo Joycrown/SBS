@@ -17,7 +17,7 @@ export function safeNext(value: string | null | undefined): NavHref | null {
   if (value.includes('\\')) return null;
 
   // Only the app's own routes, never back to an auth page.
-  if (value.startsWith('/login') || value.startsWith('/claim')) return null;
+  if (value.startsWith('/login')) return null;
 
   return value as NavHref;
 }

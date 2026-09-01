@@ -1,28 +1,39 @@
-import { claimUrl, prepJoinUrl } from './config';
+import { prepJoinUrl, signInUrl } from './config';
 import { compose } from './layout';
 import type { EmailMessage } from './send';
 
-/**
+/*
  * Transactional mail uses the same letterform as the pastoral letters, minus the signature: nobody
  * signs a password link. The eyebrow and the button carry what the signature would have.
  */
-export function invitationEmail(input: {
+
+/**
+ * Tells a new worker their account exists and how to sign in.
+ *
+ * Replaces the claim letter. An account is created with a password already set — their surname — so
+ * there is nothing to set up and no link to follow: the worker signs in and changes it.
+ *
+ * The surname is deliberately not printed. They know their own name, and an email that spells out a
+ * working password keeps one indefinitely in an inbox that may be shared, forwarded or breached.
+ */
+export function accountReadyEmail(input: {
   to: string;
   fullName: string;
   phone: string;
-  expiryDays: number;
 }): EmailMessage {
   return compose({
     to: input.to,
-    subject: 'Set up your Sunday Bible School account',
-    eyebrow: 'Workforce invitation',
+    subject: 'Your Sunday Bible School account',
+    eyebrow: 'Workforce account',
     paragraphs: [
       `Dear ${input.fullName},`,
-      'You have been added to the Sunday Bible School workforce at Pace Setters Assembly. Before your first Sunday, set up your account so you can take your class register.',
-      `You will be asked for your phone number to confirm it is you. From then on you sign in with <strong>${input.phone}</strong> and the password you choose.`,
+      'You have been added to the Sunday Bible School workforce at Pace Setters Assembly. Your account is ready — there is nothing to set up.',
+      `Sign in with your phone number, <strong>${input.phone}</strong>. Your password is your surname, spelled as it appears on the roster.`,
+      'Change it to something only you know once you are in, from Your account.',
     ],
-    action: { label: 'Claim your account', href: claimUrl() },
-    postscript: `Your invitation expires in ${input.expiryDays} days. If it has expired, ask the Sunday Bible School administrator to send another.`,
+    action: { label: 'Sign in', href: signInUrl() },
+    postscript:
+      'If your password does not work, ask the Sunday Bible School administrator — they can tell you the surname your record was created under.',
   });
 }
 

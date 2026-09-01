@@ -2,12 +2,11 @@ import { cookies } from 'next/headers';
 import { serverClient, serviceClient } from '@/lib/supabase/clients';
 import type { Client } from '@/lib/supabase/typed';
 import { getSessionUser } from '@/lib/data/supabase/core';
-import { INVITATION_DAYS } from '@/lib/data/supabase/workforce';
 import { sendEmail } from '@/lib/email/send';
-import { invitationEmail } from '@/lib/email/transactional';
+import { accountReadyEmail } from '@/lib/email/transactional';
 
 /**
- * Sends the invitation letter for one or more profiles.
+ * Sends the account-ready letter for one or more profiles.
  *
  * Behind an API route because the Resend key is server-only: the repository runs in the browser, so
  * it can create an invitation but can never deliver one.
@@ -57,11 +56,10 @@ export async function POST(request: Request): Promise<Response> {
   const results = await Promise.all(
     data.map(async (profile) => {
       const outcome = await sendEmail(
-        invitationEmail({
+        accountReadyEmail({
           to: profile.email,
           fullName: profile.full_name,
           phone: profile.phone,
-          expiryDays: INVITATION_DAYS,
         }),
       );
 

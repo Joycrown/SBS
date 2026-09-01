@@ -1,0 +1,411 @@
+{
+  "takenAt": "2026-09-01T13:46:20.503Z",
+  "profiles": [
+    {
+      "id": "26db4635-9b0b-44de-88bb-026e927909a3",
+      "auth_user_id": null,
+      "full_name": "Grace Adeyemi",
+      "phone": "08182774462",
+      "email": "olaniyanayoade778@gmail.com",
+      "gender": "male",
+      "is_always_remote": true,
+      "is_active": true,
+      "created_at": "2026-08-27T19:02:35.476105+00:00",
+      "surname": "Adeyemi"
+    },
+    {
+      "id": "2f0c4b5e-e923-4d7d-8565-433fe252fa33",
+      "auth_user_id": null,
+      "full_name": "Olaniyan Ayoade",
+      "phone": "08027370301",
+      "email": "ayoade@bardge.com",
+      "gender": "male",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-27T23:53:07.743598+00:00",
+      "surname": "Ayoade"
+    },
+    {
+      "id": "516cc1a9-0561-4149-8746-e581840e6e68",
+      "auth_user_id": null,
+      "full_name": "Elder Steve",
+      "phone": "08032428074",
+      "email": "stemerclinks@yahoo.com",
+      "gender": "male",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-28T17:41:16.252414+00:00",
+      "surname": "Steve"
+    },
+    {
+      "id": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1",
+      "auth_user_id": null,
+      "full_name": "Deborah Ilesanmi",
+      "phone": "08031000101",
+      "email": "whisprspaceofficial@gmail.com",
+      "gender": "female",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Ilesanmi"
+    },
+    {
+      "id": "ea8a200f-0419-4cb8-9037-90691775219e",
+      "auth_user_id": null,
+      "full_name": "Samuel Adebayo",
+      "phone": "08031000102",
+      "email": "oluwaseunolaniyan@gmail.com",
+      "gender": "male",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Adebayo"
+    },
+    {
+      "id": "d486ee65-d3cd-40d6-b5bc-ed416626c687",
+      "auth_user_id": null,
+      "full_name": "Blessing Okonkwo",
+      "phone": "08031000103",
+      "email": "joycrown96@gmail.com",
+      "gender": "female",
+      "is_always_remote": true,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Okonkwo"
+    },
+    {
+      "id": "44312930-a34b-4d1d-a603-e6fc35ce22ce",
+      "auth_user_id": null,
+      "full_name": "Emeka Nwosu",
+      "phone": "08031000104",
+      "email": "gofamintppspublicity@gmail.com",
+      "gender": "male",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Nwosu"
+    },
+    {
+      "id": "69092d41-1844-46f0-aaae-b9a4faf32fb8",
+      "auth_user_id": null,
+      "full_name": "Funmilayo Bakare",
+      "phone": "08031000105",
+      "email": "funmilayo.bakare@example.com",
+      "gender": "female",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Bakare"
+    },
+    {
+      "id": "032357ce-d535-40c0-a2ba-63d0d2927d18",
+      "auth_user_id": null,
+      "full_name": "Tunde Alabi",
+      "phone": "08031000106",
+      "email": "tunde.alabi@example.com",
+      "gender": "male",
+      "is_always_remote": true,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Alabi"
+    },
+    {
+      "id": "4601c58b-1f88-4e85-be8c-9fd2ab3502a2",
+      "auth_user_id": null,
+      "full_name": "Rachael Eze",
+      "phone": "08031000107",
+      "email": "rachael.eze@example.com",
+      "gender": null,
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Eze"
+    },
+    {
+      "id": "fe17f45e-ab1d-4a24-8220-ef0a053b600a",
+      "auth_user_id": null,
+      "full_name": "Joseph Oyelaran",
+      "phone": "08031000108",
+      "email": "joseph.oyelaran@example.com",
+      "gender": "male",
+      "is_always_remote": true,
+      "is_active": true,
+      "created_at": "2026-08-29T13:32:00.556512+00:00",
+      "surname": "Oyelaran"
+    },
+    {
+      "id": "e1c9ddb8-4087-43b5-9f47-ad6b9b9e3c9c",
+      "auth_user_id": null,
+      "full_name": "Pastor Ilori",
+      "phone": "08030508363",
+      "email": "babafemiilori@gmail.com",
+      "gender": "male",
+      "is_always_remote": false,
+      "is_active": true,
+      "created_at": "2026-08-30T12:34:10.69913+00:00",
+      "surname": "Ilori"
+    }
+  ],
+  "class_assignments": [
+    {
+      "id": "a2f365c3-4c84-470c-a30b-8028b16abe71",
+      "class_id": "7323e977-509c-4261-8ce0-209f7cbe6ecc",
+      "profile_id": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "teacher",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Adults A"
+      }
+    },
+    {
+      "id": "4ce7569a-d9be-42c7-9d64-40db51257dc6",
+      "class_id": "7323e977-509c-4261-8ce0-209f7cbe6ecc",
+      "profile_id": "ea8a200f-0419-4cb8-9037-90691775219e",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "secretary",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Adults A"
+      }
+    },
+    {
+      "id": "dbe92be0-d0d3-4089-a6f6-52a43a0d30c9",
+      "class_id": "b43a4779-dd5e-472c-923e-63d81f3720d8",
+      "profile_id": "d486ee65-d3cd-40d6-b5bc-ed416626c687",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "teacher",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Teenagers A"
+      }
+    },
+    {
+      "id": "9de64e8b-23f4-4d67-83ea-f0d947622785",
+      "class_id": "fea5fce6-64e2-4038-b1eb-6bcaff9cbeb9",
+      "profile_id": "44312930-a34b-4d1d-a603-e6fc35ce22ce",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "teacher",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Children A"
+      }
+    },
+    {
+      "id": "ecb2087c-18eb-4102-bea0-c58247cb1176",
+      "class_id": "2f6fb20e-f719-41cb-9657-78bcf9f073c2",
+      "profile_id": "4601c58b-1f88-4e85-be8c-9fd2ab3502a2",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "teacher",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Youths A"
+      }
+    },
+    {
+      "id": "8f7dfb73-2867-4e2f-9104-9ef25d5848d9",
+      "class_id": "2f6fb20e-f719-41cb-9657-78bcf9f073c2",
+      "profile_id": "fe17f45e-ab1d-4a24-8220-ef0a053b600a",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "position": "secretary",
+      "created_at": "2026-08-29T13:32:01.797114+00:00",
+      "classes": {
+        "name": "Youths A"
+      }
+    }
+  ],
+  "profile_roles": [
+    {
+      "profile_id": "26db4635-9b0b-44de-88bb-026e927909a3",
+      "role": "workforce",
+      "granted_at": "2026-08-27T19:02:36.219079+00:00"
+    },
+    {
+      "profile_id": "2f0c4b5e-e923-4d7d-8565-433fe252fa33",
+      "role": "workforce",
+      "granted_at": "2026-08-27T23:53:08.323828+00:00"
+    },
+    {
+      "profile_id": "516cc1a9-0561-4149-8746-e581840e6e68",
+      "role": "workforce",
+      "granted_at": "2026-08-28T17:41:16.778777+00:00"
+    },
+    {
+      "profile_id": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "ea8a200f-0419-4cb8-9037-90691775219e",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "d486ee65-d3cd-40d6-b5bc-ed416626c687",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "44312930-a34b-4d1d-a603-e6fc35ce22ce",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "69092d41-1844-46f0-aaae-b9a4faf32fb8",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "032357ce-d535-40c0-a2ba-63d0d2927d18",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "4601c58b-1f88-4e85-be8c-9fd2ab3502a2",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "fe17f45e-ab1d-4a24-8220-ef0a053b600a",
+      "role": "workforce",
+      "granted_at": "2026-08-29T13:32:01.806152+00:00"
+    },
+    {
+      "profile_id": "e1c9ddb8-4087-43b5-9f47-ad6b9b9e3c9c",
+      "role": "workforce",
+      "granted_at": "2026-08-30T12:34:10.993679+00:00"
+    }
+  ],
+  "invitations": [
+    {
+      "id": "78b7a397-8303-4fdc-8629-ba8b676e7f62",
+      "profile_id": "26db4635-9b0b-44de-88bb-026e927909a3",
+      "token_hash": "26db4635-9b0b-44de-88bb-026e927909a3:150e17be41785aa3ede9ba6349a6e97f",
+      "status": "pending",
+      "expires_at": "2026-09-10T19:01:11.68+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-27T19:02:36.219112+00:00"
+    },
+    {
+      "id": "3781358d-8c98-488b-aad1-fd133211d15e",
+      "profile_id": "2f0c4b5e-e923-4d7d-8565-433fe252fa33",
+      "token_hash": "2f0c4b5e-e923-4d7d-8565-433fe252fa33:b920ca25e743fffb57966b1bd3e4a58e",
+      "status": "pending",
+      "expires_at": "2026-09-10T23:53:07.795+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-27T23:53:08.352681+00:00"
+    },
+    {
+      "id": "5e230ca7-8d1b-4f20-bfd7-b50189577383",
+      "profile_id": "516cc1a9-0561-4149-8746-e581840e6e68",
+      "token_hash": "516cc1a9-0561-4149-8746-e581840e6e68:ece76fe516da82b47d90171f0b182845",
+      "status": "pending",
+      "expires_at": "2026-09-11T17:41:16.26+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-28T17:41:16.772758+00:00"
+    },
+    {
+      "id": "916aa800-e1e4-4e4a-9a93-11a8e3c88274",
+      "profile_id": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1",
+      "token_hash": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1:34e77a56a06d796c9abfe85b44326ff5",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "cffb76e6-39b1-4552-8647-df29d9ac04b5",
+      "profile_id": "ea8a200f-0419-4cb8-9037-90691775219e",
+      "token_hash": "ea8a200f-0419-4cb8-9037-90691775219e:a10333324756496623ee5dc62aafc6e9",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "2b51b242-f31c-4ee7-b3eb-d419145beb6d",
+      "profile_id": "d486ee65-d3cd-40d6-b5bc-ed416626c687",
+      "token_hash": "d486ee65-d3cd-40d6-b5bc-ed416626c687:59420de2129f1e7dbeec607a9a61ceec",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "a7d15d57-190a-4b3d-a8cd-4be5adc4e8f1",
+      "profile_id": "44312930-a34b-4d1d-a603-e6fc35ce22ce",
+      "token_hash": "44312930-a34b-4d1d-a603-e6fc35ce22ce:2f22707dc0b072418aef3f5efbe1662b",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "524bda7e-de31-410c-af88-ddc4431890a3",
+      "profile_id": "69092d41-1844-46f0-aaae-b9a4faf32fb8",
+      "token_hash": "69092d41-1844-46f0-aaae-b9a4faf32fb8:470353d6f58f40d06fe810aa22982345",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "91f0e775-bd39-432a-b052-e33913662e54",
+      "profile_id": "032357ce-d535-40c0-a2ba-63d0d2927d18",
+      "token_hash": "032357ce-d535-40c0-a2ba-63d0d2927d18:f13061cc77e6b7c0543447be09e182be",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "6196d943-00dc-4031-a92f-daff8825f3cd",
+      "profile_id": "4601c58b-1f88-4e85-be8c-9fd2ab3502a2",
+      "token_hash": "4601c58b-1f88-4e85-be8c-9fd2ab3502a2:635ee6df13f66a69b51cdc4797ea22c3",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "d9658963-f181-4970-a44b-3af999f30cef",
+      "profile_id": "fe17f45e-ab1d-4a24-8220-ef0a053b600a",
+      "token_hash": "fe17f45e-ab1d-4a24-8220-ef0a053b600a:2443a6d2ff2ec4c1205ece2872817958",
+      "status": "pending",
+      "expires_at": "2026-09-12T13:30:35.314+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-29T13:32:01.799136+00:00"
+    },
+    {
+      "id": "58de963b-ed43-4346-bdc7-ca0197863c48",
+      "profile_id": "e1c9ddb8-4087-43b5-9f47-ad6b9b9e3c9c",
+      "token_hash": "e1c9ddb8-4087-43b5-9f47-ad6b9b9e3c9c:1c8adbdabc0e48c303edf400dc7d5eca",
+      "status": "pending",
+      "expires_at": "2026-09-13T12:32:44.998+00:00",
+      "claimed_at": null,
+      "created_at": "2026-08-30T12:34:10.999087+00:00"
+    }
+  ],
+  "sunday_attendance": [
+    {
+      "id": "24a7adb2-e766-4f79-8450-3ba6ad1abca3",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "quarter_id": null,
+      "profile_id": "a0f16d63-6cb2-4c33-b64f-4d0d171ecbf1",
+      "session_date": "2026-08-30",
+      "status": "present",
+      "marked_by": "345e7bc5-756a-45f8-863f-31947ffc504c",
+      "recorded_at": "2026-08-30T00:30:45.815539+00:00"
+    },
+    {
+      "id": "db6fad59-2d29-4070-8712-7e4b93ae5fb9",
+      "school_year_id": "cc0e4ae4-3069-438b-b4c7-f47570f502e9",
+      "quarter_id": null,
+      "profile_id": "516cc1a9-0561-4149-8746-e581840e6e68",
+      "session_date": "2026-08-30",
+      "status": "present",
+      "marked_by": "345e7bc5-756a-45f8-863f-31947ffc504c",
+      "recorded_at": "2026-08-30T00:30:55.847334+00:00"
+    }
+  ]
+}
