@@ -138,6 +138,20 @@ function friendly(cause: { message: string; code?: string }): string {
       const match = CONSTRAINT_MESSAGES.find(([name]) => cause.message.includes(name));
       if (match !== undefined) return match[1];
 
+      /*
+       * A message raised by one of our own triggers is already written for the reader, so it is
+       * passed through rather than replaced.
+       *
+       * Recognised by having no constraint name in it: Postgres phrases its own violations as
+       * `duplicate key value violates unique constraint "..."`, which is what the generic wording
+       * below exists to hide. A trigger that says "A student named X is already enrolled in Y"
+       * would otherwise be reduced to "that change conflicts with a record that already exists",
+       * losing the one detail that lets someone act.
+       */
+      if (cause.code === '23505' && !cause.message.includes('violates unique constraint')) {
+        return cause.message;
+      }
+
       // A not-null violation names the column, which is worth saying.
       if (cause.code === '23502') return 'Something required was left blank.';
       return 'That change conflicts with a record that already exists.';

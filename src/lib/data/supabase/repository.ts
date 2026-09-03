@@ -150,6 +150,9 @@ export class SupabaseRepository implements Repository {
   removeFromClass: Repository['removeFromClass'] = (studentId, classId, reason) =>
     students.removeFromClass(this.client, studentId, classId, reason);
 
+  findNameMatch: Repository['findNameMatch'] = (fullName, excludeStudentId) =>
+    students.findNameMatch(this.client, fullName, excludeStudentId);
+
   findContactMatches: Repository['findContactMatches'] = (input) =>
     students.findContactMatches(this.client, input);
 

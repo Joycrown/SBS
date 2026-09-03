@@ -12,9 +12,19 @@ import { prepLinkEmail } from '@/lib/email/transactional';
 /**
  * Wednesday: sends the join link for tomorrow's preparatory class.
  *
+ * Scheduled for 08:00 on Wednesday. The schedule lives in `vercel.json`, which cannot hold a
+ * comment; on Netlify it was declared beside the code, so this note replaces that.
+ *
  * DECISIONS.md sends it only to those who may attend online — always-remote workers, anyone who
  * consumed a pass, and everyone when the session is combined. The email is a convenience; the
  * in-app join button is the primary entry point, so a failure here delays nobody.
+ *
+ * Deliberately not idempotent, unlike the absence letters, which claim a row before sending. Vercel
+ * documents cron delivery as best-effort and says the same schedule may occasionally be invoked
+ * twice, so a duplicate run would send this link a second time. Accepted rather than guarded: the
+ * letter carries no token and grants nothing — the room re-checks eligibility on entry — so the
+ * cost of a repeat is one redundant email, and a guard that suppressed a *legitimate* resend would
+ * be the worse failure.
  */
 export async function GET(request: Request): Promise<Response> {
   if (!isAuthorisedCron(request)) return cronRefusal();

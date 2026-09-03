@@ -13,9 +13,14 @@ const LOOKBACK = 14;
 /**
  * Sends the Resident Pastor's letter to students who have missed consecutive Sundays.
  *
- * Runs after the week's registers have had time to be taken. Which letter — or none — is decided by
- * `lib/domain/absence`, and every letter written is recorded so a rerun cannot write twice and a
- * long absence is written to monthly rather than weekly.
+ * Scheduled for 19:00 on Tuesday — two days after Sunday, so the week's registers have had time to
+ * be taken. The schedule itself lives in `vercel.json`, which cannot hold a comment; on Netlify it
+ * was declared beside the code, so this note is what replaces that.
+ *
+ * Which letter — or none — is decided by `lib/domain/absence`, and every letter written is recorded
+ * so a rerun cannot write twice and a long absence is written to monthly rather than weekly. That
+ * matters more on Vercel than it did on Netlify: cron delivery there is explicitly best-effort and
+ * may invoke the same schedule more than once, so the job has to be safe to repeat.
  */
 export async function GET(request: Request): Promise<Response> {
   if (!isAuthorisedCron(request)) return cronRefusal();

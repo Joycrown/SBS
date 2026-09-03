@@ -344,6 +344,7 @@ export function RosterScreen({
         className={state.context.class.name}
         onClose={() => setAdding(false)}
         onCheckDuplicates={(input) => repository.findContactMatches(input)}
+        onCheckName={(fullName) => repository.findNameMatch(fullName)}
         onCreate={async (input) => {
           const student = await repository.createStudent(input, classId);
           notify('success', `${student.fullName} enrolled as ${student.studentCode}`);

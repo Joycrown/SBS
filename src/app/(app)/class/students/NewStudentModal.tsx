@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Button, DuplicateWarning, Field, Input, Modal, Select, Textarea } from '@/components/ui';
-import type { ContactMatch, CreateStudentInput } from '@/lib/data/repository';
+import type { ContactMatch, CreateStudentInput, NameMatch } from '@/lib/data/repository';
 import type { CategoryCode, Gender } from '@/lib/data/types';
 import { formatPhone, isValidPhone, normalisePhone } from '@/lib/domain/credentials';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
@@ -30,6 +30,13 @@ export interface NewStudentModalProps {
   onCreate: (input: CreateStudentInput) => Promise<void>;
   /** Anyone already holding these details, so a duplicate can be questioned before it is made. */
   onCheckDuplicates: (input: { phone: string | null; email: string | null }) => Promise<ContactMatch[]>;
+  /**
+   * The enrolled student already holding this name, across every class.
+   *
+   * Separate from the contact check because the outcome differs: this one refuses the save rather
+   * than asking about it.
+   */
+  onCheckName: (fullName: string) => Promise<NameMatch | null>;
 }
 
 const EMPTY = {
@@ -53,6 +60,7 @@ export function NewStudentModal({
   onClose,
   onCreate,
   onCheckDuplicates,
+  onCheckName,
 }: NewStudentModalProps) {
   const [draft, setDraft] = useState(EMPTY);
   const [error, setError] = useState<string | null>(null);
@@ -105,6 +113,22 @@ export function NewStudentModal({
 
     const phone = storedPhone(draft.phone);
     const email = nullable(draft.email);
+
+    /*
+     * The name is checked first, and refused rather than questioned.
+     *
+     * Unlike a repeated phone, this is not a second press away from being accepted: a teacher sees
+     * only their own class, so the student they are about to duplicate is invisible to them, and
+     * "add anyway" would produce exactly the split record this prevents. The database refuses it
+     * too — this exists so the reason arrives before the save rather than after.
+     */
+    const nameHolder = await onCheckName(draft.fullName);
+    if (nameHolder !== null) {
+      setError(
+        `${nameHolder.fullName} is already a student in ${nameHolder.className}. If this is the same person, ask the Super Admin to move them rather than adding them again.`,
+      );
+      return;
+    }
 
     // Asked once. A second press with the same details is the answer to the warning, so it saves.
     if (!isConfirming) {

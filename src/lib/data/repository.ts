@@ -442,6 +442,19 @@ export interface Paginated<T> {
  * A warning rather than a refusal: siblings share a guardian's number and a married couple may
  * share an address, so a match is a question worth asking, not an error.
  */
+/**
+ * An enrolled student already holding a name, when one exists.
+ *
+ * Separate from `ContactMatch` because the consequence differs: a repeated phone is a question, and
+ * a repeated name among enrolled students is a refusal. Keeping them apart stops a warning and a
+ * block being rendered by the same code and confused for one another.
+ */
+export interface NameMatch {
+  studentId: Uuid;
+  fullName: string;
+  className: string;
+}
+
 export interface ContactMatch {
   kind: 'student' | 'visitor';
   id: Uuid;
@@ -603,6 +616,14 @@ export interface Repository {
    * Students and visitors already holding either contact detail, so a duplicate can be questioned
    * before it is created. Empty strings and nulls match nobody.
    */
+  /**
+   * The enrolled student already holding this name, or null.
+   *
+   * Checked across every class, not just the caller's: a teacher cannot see Adults B, so without
+   * this the answer would be "nobody" for someone plainly enrolled. A match blocks the save — the
+   * database refuses it too, so this exists to explain rather than to enforce.
+   */
+  findNameMatch(fullName: string, excludeStudentId?: Uuid): Promise<NameMatch | null>;
   findContactMatches(input: {
     phone?: string | null;
     email?: string | null;

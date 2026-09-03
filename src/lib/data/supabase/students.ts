@@ -10,6 +10,7 @@ import type {
 import type {
   ClassSessionSummary,
   ContactMatch,
+  NameMatch,
   CreateStudentInput,
   Paginated,
   QuarterClassSummary,
@@ -726,6 +727,39 @@ export async function listClassSessionSummaries(
  * their own class under RLS, so a direct query would miss a match in another class and report no
  * duplicates when there is one.
  */
+/**
+ * The enrolled student holding this name, if any.
+ *
+ * Through an RPC rather than a query for the reason `find_contact_matches` is: RLS scopes a teacher
+ * to their own class, so a direct select would report no match for a student sitting in Adults B —
+ * the exact case this is meant to catch.
+ */
+export async function findNameMatch(
+  client: Client,
+  fullName: string,
+  excludeStudentId?: Uuid,
+): Promise<NameMatch | null> {
+  const name = fullName.trim();
+  if (name === '') return null;
+
+  const { data, error } = await client.rpc('enrolled_name_match', {
+    p_full_name: name,
+    p_exclude_student: excludeStudentId ?? null,
+  });
+
+  if (error !== null) throw new RepositoryError('Checking that name', error);
+
+  const rows = (data ?? []) as Array<{
+    student_id: string;
+    full_name: string;
+    class_name: string;
+  }>;
+  const row = rows[0];
+  if (row === undefined) return null;
+
+  return { studentId: row.student_id, fullName: row.full_name, className: row.class_name };
+}
+
 export async function findContactMatches(
   client: Client,
   input: {
