@@ -44,17 +44,17 @@ const environment =
   process.env.NEXT_PUBLIC_ENVIRONMENT ?? readEnvValue('.env.local', 'NEXT_PUBLIC_ENVIRONMENT');
 
 /*
- * Allowed in production, matching the app's own clock — but said out loud first.
+ * Refused against a production database, matching the app's own clock.
  *
- * The refusal used to live here. It was lifted deliberately so the register can be exercised before
- * the school year begins on the only deployment there is. What is warned about is real: a register
- * saved under this date is a real register on a real Sunday, in the only database there is.
+ * `status` and `clear` stay allowed: reading the state, and undoing it, are what you want available
+ * precisely when a pretend date has ended up somewhere it should not be.
  */
 if (environment === 'production' && argument !== 'status' && argument !== 'clear') {
-  console.warn(
-    'Warning: NEXT_PUBLIC_ENVIRONMENT is production. Anything recorded under this date is real ' +
-      'data on a Sunday that has not happened. Run `clear` as soon as testing is done.\n',
+  console.error(
+    'Refusing to set a pretend date while NEXT_PUBLIC_ENVIRONMENT is production.\n' +
+      'Testing belongs on staging. Run this against a staging environment instead.',
   );
+  process.exit(1);
 }
 
 const { default: pg } = await import('pg');
@@ -64,15 +64,23 @@ await client.connect();
 try {
   if (argument === 'status') {
     const { rows } = await client.query(
-      'select pretend_date, reason, set_at from testing_clock limit 1',
+      /*
+       * Cast to text in SQL, not converted in JS.
+       *
+       * A Postgres `date` arrives as a JS Date at UTC midnight, and `toISOString` then renders it in
+       * UTC while `toString` renders it locally — west of UTC that reads back a day early. This
+       * reported 2026-09-05 for a stored 2026-09-06, which is worse than no status at all: the whole
+       * point of the command is to tell you what the database believes.
+       */
+      'select pretend_date::text as pretend_date, reason, set_at from testing_clock limit 1',
     );
-    const real = (await client.query('select current_date as today')).rows[0].today;
+    const real = (await client.query('select current_date::text as today')).rows[0].today;
 
     if (rows.length === 0) {
       console.log(`No pretend date set. The database is using the real date: ${real}.`);
     } else {
       const row = rows[0];
-      console.log(`Pretend date : ${row.pretend_date.toISOString().slice(0, 10)}`);
+      console.log(`Pretend date : ${row.pretend_date}`);
       console.log(`Real date    : ${real}`);
       console.log(`Reason       : ${row.reason}`);
       console.log(`Set at       : ${row.set_at.toISOString()}`);
