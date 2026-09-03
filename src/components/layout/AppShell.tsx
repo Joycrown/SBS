@@ -14,6 +14,8 @@ import { Sidebar } from './Sidebar';
 import { usePendingPassRequests } from './usePendingPassRequests';
 import { useSession } from './SessionProvider';
 
+
+
 export interface AppShellProps {
   title: string;
   subtitle?: string;
