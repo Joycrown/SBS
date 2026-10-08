@@ -2,9 +2,10 @@ import { isSunday, prepDateForSunday, quarterSundays } from '@/lib/domain/calend
 import { recalculateQuarters, yearEndFrom } from '@/lib/domain/quarterEdit';
 import { sessionScore } from '@/lib/domain/scoring';
 import { planSchoolYear } from '@/lib/domain/schoolYearPlan';
-import type { Class, DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
+import type { AttendanceStatus, Class, DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
 import type {
   AdminOverview,
+  ClassSundayActivity,
   CommitReshuffleInput,
   CreateClassInput,
   CreateSchoolYearInput,
@@ -31,7 +32,7 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { isFrequentlyAbsent } from '@/lib/domain/absence';
-import { getActiveSchoolYear } from './core';
+import { getActiveSchoolYear, listCategories } from './core';
 import { CONVERSION_THRESHOLD, invalidateReferenceCache, today } from './shared';
 
 export async function updateYearAllowances(
@@ -838,6 +839,174 @@ async function convertibleVisitorCount(client: Client, schoolYearId: Uuid): Prom
     const marks = embedded<Array<{ attendance: string }>>(row.visitor_attendance);
     return marks.filter((mark) => mark.attendance !== 'absent').length >= CONVERSION_THRESHOLD;
   }).length;
+}
+
+/**
+ * What every class did on one Sunday, for the dashboard's Sunday report.
+ *
+ * Every read runs at once and each session's marks come embedded, so stepping from one Sunday to the
+ * next costs a single round trip however many classes there are. Sessions are fetched by date alone
+ * and matched to this year's classes afterwards, which also drops any draft year's calendar.
+ */
+export async function getSundayActivity(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<ClassSundayActivity[]> {
+  const [classResult, categories, sessionResult, enrolmentResult, assignmentResult, markResult] =
+    await Promise.all([
+      client
+        .from('classes')
+        .select('id, name, category_id')
+        .eq('school_year_id', schoolYearId)
+        .eq('is_archived', false),
+      listCategories(client),
+      client
+        .from('class_sessions')
+        .select(
+          'class_id, offering_amount, register_entries(student_id, attendance, participation_score, classwork_score), visitor_attendance(attendance, visitors(full_name, first_seen_on))',
+        )
+        .eq('session_date', on),
+      // The whole year's enrolments rather than the day's roll: names for the marks are looked up
+      // here, and a student who has since left the class was still marked while in it.
+      client
+        .from('enrollments')
+        .select('class_id, student_id, started_on, ended_on, students!inner(full_name)')
+        .eq('school_year_id', schoolYearId),
+      client
+        .from('class_assignments')
+        .select('class_id, profile_id, position, profiles!inner(full_name)')
+        .eq('school_year_id', schoolYearId),
+      client
+        .from('sunday_attendance')
+        .select('profile_id, status')
+        .eq('school_year_id', schoolYearId)
+        .eq('session_date', on),
+    ]);
+
+  const classes = unwrap(classResult, 'Loading classes');
+  const sessions = unwrap(sessionResult, 'Loading the Sunday');
+  const enrolments = unwrap(enrolmentResult, 'Loading enrolment');
+  const assignments = unwrap(assignmentResult, 'Loading the class workforce');
+  const marks = unwrap(markResult, 'Loading Sunday attendance');
+
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const statusByProfile = new Map(marks.map((row) => [row.profile_id, row.status]));
+  const nameByStudent = new Map(
+    enrolments.map((row) => [
+      row.student_id,
+      embedded<{ full_name: string }>(row.students).full_name,
+    ]),
+  );
+  const nameOf = (studentId: Uuid): string => nameByStudent.get(studentId) ?? 'Unnamed student';
+  const byName = (a: string, b: string): number => a.localeCompare(b);
+
+  return classes
+    .flatMap<ClassSundayActivity>((cls) => {
+      const category = categoryById.get(cls.category_id);
+      if (category === undefined) return [];
+
+      const session = sessions.find((row) => row.class_id === cls.id);
+      const entries =
+        session === undefined
+          ? []
+          : embedded<
+              Array<{
+                student_id: Uuid;
+                attendance: AttendanceStatus;
+                participation_score: number;
+                classwork_score: number;
+              }>
+            >(session.register_entries);
+      const visitorMarks =
+        session === undefined
+          ? []
+          : embedded<
+              Array<{
+                attendance: AttendanceStatus;
+                visitors: { full_name: string; first_seen_on: DateOnly } | null;
+              }>
+            >(session.visitor_attendance);
+
+      // Who was in the class on the day, not who is in it now: joining or leaving later must never
+      // change how a past Sunday reads.
+      const roll = enrolments.filter(
+        (row) =>
+          row.class_id === cls.id &&
+          row.started_on <= on &&
+          (row.ended_on === null || row.ended_on >= on),
+      );
+      const marked = new Set(entries.map((entry) => entry.student_id));
+      const namesMarked = (status: AttendanceStatus): string[] =>
+        entries
+          .filter((entry) => entry.attendance === status)
+          .map((entry) => nameOf(entry.student_id))
+          .sort(byName);
+      const scoreSum = entries.reduce(
+        (sum, entry) =>
+          sum +
+          sessionScore({
+            attendance: entry.attendance,
+            participation: entry.participation_score,
+            classwork: entry.classwork_score,
+          }),
+        0,
+      );
+
+      return [
+        {
+          classId: cls.id,
+          className: cls.name,
+          category,
+          hasSession: session !== undefined,
+          enrolled: roll.length,
+          onTimeCount: entries.filter((entry) => entry.attendance === 'present').length,
+          lateNames: namesMarked('late'),
+          absentNames: namesMarked('absent'),
+          unmarkedNames: roll
+            .filter((row) => !marked.has(row.student_id))
+            .map((row) => nameOf(row.student_id))
+            .sort(byName),
+          visitors: visitorMarks
+            .flatMap((mark) =>
+              mark.attendance === 'absent' || mark.visitors === null
+                ? []
+                : [
+                    {
+                      fullName: mark.visitors.full_name,
+                      isFirstVisit: mark.visitors.first_seen_on === on,
+                    },
+                  ],
+            )
+            .sort((a, b) => byName(a.fullName, b.fullName)),
+          averageScore: entries.length === 0 ? null : scoreSum / entries.length,
+          offeringAmount:
+            session === undefined || session.offering_amount === null
+              ? null
+              : Number(session.offering_amount),
+          // Teachers before the secretary, as the class page lists them.
+          workforce: assignments
+            .filter((row) => row.class_id === cls.id)
+            .map((row) => ({
+              profileId: row.profile_id,
+              fullName: embedded<{ full_name: string }>(row.profiles).full_name,
+              position: row.position,
+              status: statusByProfile.get(row.profile_id) ?? null,
+            }))
+            .sort((a, b) =>
+              a.position === b.position
+                ? byName(a.fullName, b.fullName)
+                : a.position === 'teacher'
+                  ? -1
+                  : 1,
+            ),
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        a.category.displayOrder - b.category.displayOrder || byName(a.className, b.className),
+    );
 }
 
 export async function listReshuffleCandidates(

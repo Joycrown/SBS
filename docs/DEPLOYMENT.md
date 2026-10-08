@@ -250,22 +250,34 @@ must not reach them. Add your own test addresses to that allowlist rather than w
 
 ## 4. Scheduled jobs
 
-Two weekly jobs, in `netlify/functions`:
+Four weekly jobs, declared in `vercel.json` and, for Netlify, in `netlify/functions`:
 
 | Job | Schedule | What it does |
 | --- | --- | --- |
 | `prep-links` | `0 8 * * 3` | Wednesday 08:00 UTC (09:00 Lagos) — the Thursday join links |
-| `absence-letters` | `0 19 * * 2` | Tuesday 19:00 UTC (20:00 Lagos) — the Pastor's letters |
+| `absence-letters` | `0 19 * * 2` | Tuesday 19:00 UTC (20:00 Lagos) — the Pastor's letters to students |
+| `visitor-letters` | `0 16 * * 0` | Sunday 16:00 UTC (17:00 Lagos) — welcome, one follow-up, class welcome |
+| `workforce-letters` | `0 19 * * 2,5` | Tuesday and Friday 19:00 UTC — missed Sunday, missed Thursday, last free Thursday |
 
 Wednesday is after the previous week's 23:59 request cutoff and well before Thursday. Tuesday is two
-days after Sunday, so classes have had time to take their registers.
+days after Sunday, so classes have had time to take their registers. Sunday 17:00 is after the
+10:15 register close, so the day's visitors are recorded. Workforce attendance can only be marked
+on the day itself, so by Tuesday (for Sunday) and Friday (for Thursday) it is final.
+
+Every letter is claimed in `pastoral_letters`, `visitor_letters` or `workforce_letters` before it
+is sent, so a job that runs twice writes to no one twice. Each job checks a window wider than one
+week, so a run the scheduler drops is made up by the next.
+
+One letter is sent on an event rather than a schedule: the welcome into a class, from
+`/api/students/welcome`, the moment a teacher enrols a visitor. `visitor-letters` sends any the
+teacher's screen did not deliver.
 
 Netlify schedules *functions* rather than URLs, so each file is a thin caller that fetches
 `/api/cron/<job>` with the shared secret. The work stays in the route handler, where it can reach
 the repository and the email templates. Each schedule is declared in the function's own `config`
 export beside the code it runs, not in `netlify.toml`, so the two cannot drift apart.
 
-`CRON_SECRET` must be set or both jobs refuse to run — deliberately, since an unconfigured
+`CRON_SECRET` must be set or every job refuses to run — deliberately, since an unconfigured
 deployment must not leave a route that emails the whole workforce publicly callable.
 
 ---
@@ -278,6 +290,16 @@ Set variables per context, not globally. `NEXT_PUBLIC_ENVIRONMENT` must differ:
 | --- | --- | --- |
 | `NEXT_PUBLIC_ENVIRONMENT` | `staging` | `production` |
 | `APP_URL` | Preview URL | Production URL |
+| `NEXT_PUBLIC_OPEN_MARKING` | `true` to mark any Sunday | Unset — ignored in production anyway |
+
+`NEXT_PUBLIC_OPEN_MARKING=true` lifts the 10:15am register rule for testing. The database has the
+matching switch, which must be set on the same project or every save is refused:
+
+```bash
+node scripts/open-marking.mjs on "testing on staging"   # refused when the environment is production
+node scripts/open-marking.mjs status
+node scripts/open-marking.mjs off
+```
 
 Everything else — the Supabase keys, `LIVEKIT_*`, `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_REPLY_TO`
 and `CRON_SECRET` — is the same in both, and all of it belongs in Netlify's environment settings

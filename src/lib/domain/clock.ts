@@ -2,31 +2,35 @@ import type { DateOnly } from '@/lib/data/types';
 
 const TIME_ZONE = 'Africa/Lagos';
 
-/**
- * A date to stand in for today, when one is configured and permitted.
- *
- * Read from `process.env` directly rather than through `publicEnv()`, because the clock is used by
- * scripts and server code that have no reason to validate the whole public schema. The literal
- * references are required either way: Next inlines `NEXT_PUBLIC_*` only where it sees the full name.
- *
- * Refused in production, whatever the variable says. It was briefly honoured everywhere, when there
- * was one deployment and testing the register before the school year began had nowhere else to
- * happen. Now that production is its own project holding real records, a forged date there would
- * write a register against a Sunday that has not happened and reopen ones meant to be closed — and
- * the cost of leaving the variable set by accident is far higher than the cost of ignoring it.
- *
- * Testing belongs on staging, where the variable is honoured and the data is expendable.
+/*
+ * There is no pretend date any more. Testing used to move the clock (NEXT_PUBLIC_TODAY_OVERRIDE and
+ * the database's testing clock); it now lifts the marking rule instead, with the real date left
+ * alone — see `isOpenMarking` in src/lib/config/marking.ts.
  */
-function overrideDate(): DateOnly | null {
-  if (process.env.NEXT_PUBLIC_ENVIRONMENT === 'production') return null;
 
-  const configured = process.env.NEXT_PUBLIC_TODAY_OVERRIDE?.trim() ?? '';
-  return /^\d{4}-\d{2}-\d{2}$/.test(configured) ? configured : null;
+/** A moment on the church's clock: the date in Lagos, and the time of day there as `HH:MM`. */
+export interface ChurchTime {
+  date: DateOnly;
+  time: string;
 }
 
-/** Whether the app is running on a pretend date, so screens can say so rather than mislead. */
-export function overriddenToday(): DateOnly | null {
-  return overrideDate();
+/**
+ * Now on the church's clock.
+ *
+ * Read fresh on every call, unlike `TODAY`: the register closes at a minute of the morning, and a
+ * screen left open across it has to notice. Screens hold the result in state (`useChurchNow`), so a
+ * render still sees one value from start to finish.
+ */
+export function churchNow(): ChurchTime {
+  return {
+    date: today(),
+    time: new Intl.DateTimeFormat('en-GB', {
+      timeZone: TIME_ZONE,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date()),
+  };
 }
 
 /**
@@ -38,9 +42,6 @@ export function overriddenToday(): DateOnly | null {
  * this correct regardless.
  */
 export function today(): DateOnly {
-  const pretend = overrideDate();
-  if (pretend !== null) return pretend;
-
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: TIME_ZONE,
     year: 'numeric',

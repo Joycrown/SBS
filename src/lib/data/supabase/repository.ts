@@ -3,6 +3,7 @@ import { browserClient } from '@/lib/supabase/clients';
 import type { Client } from '@/lib/supabase/typed';
 import * as admin from './admin';
 import * as core from './core';
+import * as live from './live';
 import * as prep from './prep';
 import * as register from './register';
 import * as students from './students';
@@ -40,6 +41,15 @@ export class SupabaseRepository implements Repository {
 
   getAdminOverview: Repository['getAdminOverview'] = (today) =>
     admin.getAdminOverview(this.client, today);
+
+  getSundayActivity: Repository['getSundayActivity'] = (yearId, sundayDate) =>
+    admin.getSundayActivity(this.client, yearId, sundayDate);
+
+  getLiveAttendance: Repository['getLiveAttendance'] = (sundayDate) =>
+    live.getLiveAttendance(this.client, sundayDate);
+
+  watchLiveAttendance: Repository['watchLiveAttendance'] = (sundayDate, handlers) =>
+    live.watchLiveAttendance(this.client, sundayDate, handlers);
 
   updateYearAllowances: Repository['updateYearAllowances'] = (yearId, free, weekly) =>
     admin.updateYearAllowances(this.client, yearId, free, weekly);

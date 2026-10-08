@@ -17,6 +17,7 @@ import {
   useToast,
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
+import { notifyClassWelcome } from '@/lib/email/client';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { ClassWithContext, VisitorRecord } from '@/lib/data/repository';
 import type { EnrollmentEndReason, Student, Uuid } from '@/lib/data/types';
@@ -251,7 +252,11 @@ export function RosterScreen({
                 await load();
               }}
               onConvert={async () => {
-                await repository.convertVisitorToStudent(selectedVisitor.visitor.id, classId);
+                const student = await repository.convertVisitorToStudent(
+                  selectedVisitor.visitor.id,
+                  classId,
+                );
+                void notifyClassWelcome(student.id);
                 notify('success', `${selectedVisitor.visitor.fullName} is now enrolled`);
                 setSelectedId(null);
                 setTab('students');

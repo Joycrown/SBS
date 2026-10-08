@@ -45,9 +45,15 @@ const config: Config = {
           from: { opacity: '0', transform: 'translateY(4px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
+        // The live count landing on a new number.
+        'count-pop': {
+          '0%': { transform: 'scale(1.12)', color: '#3A1C9E' },
+          '100%': { transform: 'scale(1)' },
+        },
       },
       animation: {
         'fade-in': 'fade-in 200ms ease-out forwards',
+        'count-pop': 'count-pop 600ms ease-out',
       },
     },
   },

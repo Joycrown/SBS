@@ -8,9 +8,10 @@ import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { ClassSessionSummary, ClassWithContext } from '@/lib/data/repository';
 import type { Quarter, Uuid } from '@/lib/data/types';
 import { TODAY } from '@/lib/domain/clock';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 import { formatNaira } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
-import { sessionAccess } from '@/lib/domain/sessionAccess';
+import { OPEN_MARKING, REGISTER_CLOSES_LABEL, sessionAccess } from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
 import { RegisterGridCard } from './RegisterGridCard';
 
@@ -25,6 +26,7 @@ export function ClassHistoryScreen({ classId }: { classId: Uuid }) {
   const repository = useMemo(() => getRepository(), []);
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const now = useChurchNow();
 
   const load = useCallback(
     async (quarterId?: Uuid) => {
@@ -136,7 +138,7 @@ export function ClassHistoryScreen({ classId }: { classId: Uuid }) {
         ) : (
         <ul className="divide-y divide-slate-100">
           {state.history.map((row) => {
-            const access = sessionAccess(row.session.sessionDate, TODAY);
+            const access = sessionAccess(row.session.sessionDate, now);
 
             return (
               <li key={row.session.id} className="px-4 py-3">
@@ -155,7 +157,11 @@ export function ClassHistoryScreen({ classId }: { classId: Uuid }) {
                       </p>
                       <p className="text-xs text-slate-400">
                         Week {row.session.weekOrdinal}
-                        {access === 'editable' ? ' · open for recording' : ''}
+                        {access !== 'editable'
+                          ? ''
+                          : OPEN_MARKING
+                            ? ' · open for marking'
+                            : ` · open until ${REGISTER_CLOSES_LABEL}`}
                       </p>
                     </div>
                   </div>

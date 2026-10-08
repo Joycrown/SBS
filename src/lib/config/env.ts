@@ -14,18 +14,14 @@ const publicSchema = z.object({
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(20),
   NEXT_PUBLIC_LIVEKIT_URL: z.string().optional(),
   /**
-   * Pretends today is this date, for testing a calendar that has not arrived yet.
+   * `true` lets the class workforce mark any Sunday at any time, for testing on local and staging.
    *
-   * The register opens on the Sunday it belongs to, so before the school year begins every screen
-   * is correctly read-only and there is nothing to try. This moves the whole app's idea of today
-   * rather than bypassing the rule, so what is exercised is the real behaviour on that date.
+   * Ignored in production — see `isOpenMarking`. The database needs its matching switch set too
+   * (scripts/open-marking.mjs), or the screens offer marks the database then refuses.
    *
-   * Public because the clock is read in the browser. Ignored in production — see `today()`.
+   * Blank is allowed and means off, so an emptied variable on a host does not stop the app booting.
    */
-  NEXT_PUBLIC_TODAY_OVERRIDE: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date as YYYY-MM-DD')
-    .optional(),
+  NEXT_PUBLIC_OPEN_MARKING: z.enum(['true', 'false', '']).optional(),
 });
 
 const serverSchema = z.object({
@@ -67,7 +63,7 @@ export function publicEnv(): PublicEnv {
     NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
     NEXT_PUBLIC_LIVEKIT_URL: process.env.NEXT_PUBLIC_LIVEKIT_URL,
-    NEXT_PUBLIC_TODAY_OVERRIDE: process.env.NEXT_PUBLIC_TODAY_OVERRIDE,
+    NEXT_PUBLIC_OPEN_MARKING: process.env.NEXT_PUBLIC_OPEN_MARKING,
   });
 
   if (!parsed.success) fail(parsed.error.issues);

@@ -15,6 +15,9 @@ const METHODS: ReadonlyArray<keyof Repository> = [
   'getActiveSchoolYear',
   'listSchoolYears',
   'getAdminOverview',
+  'getSundayActivity',
+  'getLiveAttendance',
+  'watchLiveAttendance',
   'updateYearAllowances',
   'createSchoolYear',
   'activateSchoolYear',
@@ -104,7 +107,7 @@ describe('SupabaseRepository', () => {
   });
 
   it('covers the whole interface, so a new method cannot be forgotten here', () => {
-    expect(METHODS).toHaveLength(79);
+    expect(METHODS).toHaveLength(82);
     expect(new Set(METHODS).size).toBe(METHODS.length);
   });
 

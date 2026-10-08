@@ -64,3 +64,35 @@ export function letterStage(run: number, weeksSinceLastLetter: number): AbsenceS
 export function isSmsWeek(run: number): boolean {
   return run === 1;
 }
+
+/** A worker's first missed Thursday or Sunday, or one of several in a row. */
+export type WorkforceAbsenceMoment = 'first' | 'repeated';
+
+/** Gap after which a worker who is still away may be written to again. */
+const WORKFORCE_LETTER_GAP_WEEKS = 4;
+
+/**
+ * Which workforce letter a run of missed Thursdays or Sundays earns, or null for none.
+ *
+ * Fewer letters than a student gets, and further apart. A worker is a colleague in the work, and a
+ * weekly letter about their attendance would read as management rather than care. So: a word after
+ * the first miss, unless one went within the month; the second letter on the third miss in a row;
+ * beyond that, monthly.
+ *
+ * Unlike the students' ladder, a single miss does earn a letter — there is no SMS for the workforce,
+ * and a class that went without its teacher is worth a pastor asking after them.
+ *
+ * `weeksSinceLastLetter` counts only letters about the same day, so a Sunday letter never holds
+ * back a Thursday one.
+ */
+export function workforceLetterMoment(
+  run: number,
+  weeksSinceLastLetter: number,
+): WorkforceAbsenceMoment | null {
+  const isDue = weeksSinceLastLetter >= WORKFORCE_LETTER_GAP_WEEKS;
+
+  if (run === 1) return isDue ? 'first' : null;
+  if (run === 3) return 'repeated';
+  if (run > 3) return isDue ? 'repeated' : null;
+  return null;
+}

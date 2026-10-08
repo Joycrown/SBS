@@ -64,7 +64,7 @@ export async function POST(request: Request): Promise<Response> {
   const service = serviceClient();
 
   const [profileResult, sessionResult] = await Promise.all([
-    service.from('profiles').select('full_name, email').eq('id', profileId).maybeSingle(),
+    service.from('profiles').select('full_name, surname, email').eq('id', profileId).maybeSingle(),
     service.from('prep_sessions').select('session_date').eq('id', prepSessionId).maybeSingle(),
   ]);
 
@@ -80,11 +80,13 @@ export async function POST(request: Request): Promise<Response> {
     ? passApprovedEmail({
         to: profile.email,
         fullName: profile.full_name,
+        surname: profile.surname,
         sessionDate,
       })
     : passDeclinedEmail({
         to: profile.email,
         fullName: profile.full_name,
+        surname: profile.surname,
         sessionDate,
         reason,
       });

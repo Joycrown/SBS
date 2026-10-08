@@ -264,6 +264,70 @@ export interface AdminOverview {
   visitorsAwaitingConversion: number;
 }
 
+/**
+ * One class's numbers for the live attendance page.
+ *
+ * Counts and the class name only: the page is open to everyone signed in, and a teacher may see how
+ * many came to another class without seeing who.
+ */
+export interface LiveClassCount {
+  classId: Uuid;
+  className: string;
+  categoryName: string;
+  /** Students on the roll that Sunday. */
+  enrolled: number;
+  /** Students with any mark, so a class not yet started can be told from one where nobody came. */
+  marked: number;
+  /** Students marked present or late. */
+  attended: number;
+  /** Visitors who came. */
+  visitors: number;
+}
+
+/** What a live subscription reports back to the screen holding it. */
+export interface LiveAttendanceHandlers {
+  /** A mark for the watched Sunday was saved, changed or removed, in any class. */
+  onChange: () => void;
+  /** Whether the socket is currently joined; false while it connects or after it drops. */
+  onConnectionChange: (isLive: boolean) => void;
+}
+
+/** One member of a class's workforce, with how they were marked on a given Sunday. */
+export interface SundayWorkforceMark {
+  profileId: Uuid;
+  fullName: string;
+  position: ClassPosition;
+  /** Null when nobody marked them that Sunday, which is not the same as absent. */
+  status: AttendanceStatus | null;
+}
+
+/**
+ * Everything one class did on one Sunday, for the dashboard's Sunday report.
+ *
+ * Names are carried alongside the counts: the count of absentees is what an administrator reads at
+ * a glance, but a name is what they follow up.
+ */
+export interface ClassSundayActivity {
+  classId: Uuid;
+  className: string;
+  category: Category;
+  /** False when the class has no session on this Sunday, so there was no register to take. */
+  hasSession: boolean;
+  /** Students on the roll that Sunday, counted against the roster as it stood on the day. */
+  enrolled: number;
+  onTimeCount: number;
+  lateNames: string[];
+  absentNames: string[];
+  /** Students on the roll that day with no mark at all. */
+  unmarkedNames: string[];
+  /** Visitors who came; a visitor marked absent did not attend and is left out. */
+  visitors: Array<{ fullName: string; isFirstVisit: boolean }>;
+  /** Mean session score over the students marked, or null when nobody was. */
+  averageScore: number | null;
+  offeringAmount: number | null;
+  workforce: SundayWorkforceMark[];
+}
+
 /** A student ready to be dealt into next year's classes. */
 export interface ReshuffleCandidateRow {
   studentId: Uuid;
@@ -524,6 +588,15 @@ export interface Repository {
   getActiveSchoolYear(): Promise<SchoolYear | null>;
   listSchoolYears(): Promise<SchoolYear[]>;
   getAdminOverview(today: DateOnly): Promise<AdminOverview | null>;
+  /** Every class's register, visitors, offering and workforce for one Sunday of the year. */
+  getSundayActivity(schoolYearId: Uuid, sundayDate: DateOnly): Promise<ClassSundayActivity[]>;
+  /** Per-class counts for one Sunday, readable by anyone signed in. */
+  getLiveAttendance(sundayDate: DateOnly): Promise<LiveClassCount[]>;
+  /**
+   * Listens for marks on one Sunday over the realtime socket. It says only that something changed;
+   * the caller reads the counts again. Returns the function that stops listening.
+   */
+  watchLiveAttendance(sundayDate: DateOnly, handlers: LiveAttendanceHandlers): () => void;
   updateYearAllowances(
     schoolYearId: Uuid,
     freeThursdayAllowance: number,

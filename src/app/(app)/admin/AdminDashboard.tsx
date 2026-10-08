@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  AlertTriangle,
   ArrowRight,
+  ClipboardCheck,
   ClipboardList,
   Coins,
   Mic,
@@ -12,13 +12,23 @@ import {
   UserRoundPlus,
   Users,
 } from 'lucide-react';
-import { Badge, Card, CardHeader, EmptyState, Skeleton } from '@/components/ui';
+import { Card, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { AdminOverview } from '@/lib/data/repository';
+import { formatDate } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
 import { formatNaira } from '@/lib/domain/register';
+import { cn } from '@/lib/utils/cn';
+import { SundayReport } from './SundayReport';
 
+/** How many outstanding classes a tile names before summarising the rest. */
+const NAMED_OUTSTANDING = 3;
+
+/**
+ * The Super Admin's landing screen, in three layers: where the year stands, six figures that say
+ * whether anything needs attention, and the Sunday report for what happened in each class.
+ */
 export function AdminDashboard() {
   const repository = useMemo(() => getRepository(), []);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -61,13 +71,14 @@ export function AdminDashboard() {
 
   if (overview === null) {
     return (
-      <div className="space-y-3">
-        <Skeleton className="h-28 w-full" />
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-24 w-full" />
+      <div className="space-y-4">
+        <Skeleton className="h-20 w-full" />
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[0, 1, 2, 3, 4, 5].map((n) => (
+            <Skeleton key={n} className="h-32 w-full" />
+          ))}
         </div>
+        <Skeleton className="h-96 w-full" />
       </div>
     );
   }
@@ -76,165 +87,189 @@ export function AdminDashboard() {
     (sum, entry) => sum + entry.students,
     0,
   );
+  const outstanding = overview.outstandingClasses;
+  const unnamed = outstanding.length - NAMED_OUTSTANDING;
 
   return (
-    <div className="space-y-3">
-      <Card className="p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="label-micro">{overview.year.label}</p>
-            <p className="text-lg font-bold text-slate-900">
-              {overview.quarter?.label ?? 'Between quarters'}
-            </p>
-            {overview.weekOrdinal === null ? (
-              <p className="mt-0.5 text-xs text-slate-500">The quarter has not started yet.</p>
-            ) : (
-              <p className="mt-0.5 text-xs text-slate-500">
-                Week {overview.weekOrdinal} of {overview.totalWeeks}
-              </p>
-            )}
-          </div>
-          <Badge tone={overview.registersComplete === overview.registersDue ? 'success' : 'warning'}>
-            {overview.registersComplete} of {overview.registersDue} registers complete
-          </Badge>
-        </div>
-      </Card>
+    <div className="space-y-4">
+      <YearStrip overview={overview} />
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Stat
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Tile
           icon={<Users className="h-4 w-4" />}
           label="Students enrolled"
           value={String(totalStudents)}
-          detail={overview.enrolmentByCategory
+          caption={overview.enrolmentByCategory
             .map((entry) => `${entry.category.name} ${entry.students}`)
             .join(' · ')}
         />
-        <Stat
+        <Tile
+          icon={<ClipboardCheck className="h-4 w-4" />}
+          label="Registers this week"
+          value={String(overview.registersComplete)}
+          of={String(overview.registersDue)}
+          caption={
+            outstanding.length === 0
+              ? 'Every class has marked its register'
+              : `Still open: ${outstanding
+                  .slice(0, NAMED_OUTSTANDING)
+                  .map((entry) => entry.className)
+                  .join(', ')}${unnamed > 0 ? ` and ${unnamed} more` : ''}`
+          }
+          isWarning={outstanding.length > 0}
+          link={{ href: '#sunday-report', label: 'See the Sunday report' }}
+        />
+        <Tile
           icon={<Coins className="h-4 w-4" />}
           label="Offering this week"
           value={formatNaira(overview.offeringThisWeek)}
-          detail={`${formatNaira(overview.offeringThisQuarter)} this quarter`}
+          caption={`${formatNaira(overview.offeringThisQuarter)} this quarter`}
         />
-        <Stat
+        <Tile
           icon={<Mic className="h-4 w-4" />}
           label="Last prep class"
-          value={
+          value={overview.prepLastSession === null ? '—' : String(overview.prepLastSession.present)}
+          of={
             overview.prepLastSession === null
-              ? '—'
-              : `${overview.prepLastSession.present} present`
+              ? undefined
+              : String(overview.prepLastSession.present + overview.prepLastSession.absent)
           }
-          detail={
+          caption={
             overview.prepLastSession === null
               ? 'No session yet'
-              : `${overview.prepLastSession.absent} absent on ${overview.prepLastSession.session.sessionDate}`
+              : `Present on ${formatDate(overview.prepLastSession.session.sessionDate)}`
           }
+        />
+        <Tile
+          icon={<Ticket className="h-4 w-4" />}
+          label="Attending prep online"
+          value={String(overview.pendingPassRequests)}
+          caption="For the coming Thursday"
+          link={{ href: '/admin/workforce', label: 'Open the workforce' }}
+        />
+        <Tile
+          icon={<UserRoundPlus className="h-4 w-4" />}
+          label="Visitors ready to enrol"
+          value={String(overview.visitorsAwaitingConversion)}
+          caption="On a third visit or more"
+          link={{ href: '/admin/classes', label: 'View classes' }}
         />
       </div>
 
-      {overview.outstandingClasses.length > 0 ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Registers outstanding"
-            subtitle={`${overview.outstandingClasses.length} classes have students unmarked this week`}
-          />
-          <ul className="divide-y divide-slate-100">
-            {overview.outstandingClasses.map((entry) => (
-              <li
-                key={entry.classId}
-                className="flex items-center justify-between gap-3 px-4 py-3"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <AlertTriangle aria-hidden className="h-4 w-4 shrink-0 text-amber-600" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-slate-900">
-                      {entry.className}
-                    </p>
-                    <p className="text-xs text-slate-400">
-                      {entry.unmarked} {entry.unmarked === 1 ? 'student' : 'students'} unmarked
-                    </p>
-                  </div>
-                </div>
-                <Link
-                  href="/admin/classes"
-                  className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2.5 text-sm font-semibold text-primary hover:bg-primary-subtle"
-                >
-                  Open
-                  <ArrowRight aria-hidden className="h-3.5 w-3.5" />
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      ) : (
-        <Card className="p-4">
-          <p className="text-sm text-slate-600">
-            Every class has recorded this week&apos;s register.
-          </p>
-        </Card>
-      )}
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Card className="p-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-subtle text-primary">
-              <Ticket aria-hidden className="h-4 w-4" />
-            </span>
-            <p className="label-micro">Attending prep online</p>
-          </div>
-          <p className="mt-2 text-xl font-bold text-slate-900">{overview.pendingPassRequests}</p>
-          <p className="mt-0.5 text-xs text-slate-500">for the coming Thursday</p>
-          <Link
-            href="/admin/workforce"
-            className="-ml-2 mt-1 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary-subtle"
-          >
-            Open the workforce
-          </Link>
-        </Card>
-
-        <Card className="p-4">
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-warning-subtle text-amber-600">
-              <UserRoundPlus aria-hidden className="h-4 w-4" />
-            </span>
-            <p className="label-micro">Visitors ready to enrol</p>
-          </div>
-          <p className="mt-2 text-xl font-bold text-slate-900">
-            {overview.visitorsAwaitingConversion}
-          </p>
-          <p className="mt-0.5 text-xs text-slate-500">on a third visit or more</p>
-          <Link
-            href="/admin/classes"
-            className="-ml-2 mt-1 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary-subtle"
-          >
-            View classes
-          </Link>
-        </Card>
-      </div>
+      <SundayReport schoolYearId={overview.year.id} />
     </div>
   );
 }
 
-function Stat({
+/** The year, quarter and week in one line, with how far through the quarter the school is. */
+function YearStrip({ overview }: { overview: AdminOverview }) {
+  const week = overview.weekOrdinal;
+  const progress =
+    week === null || overview.totalWeeks === 0
+      ? null
+      : Math.round((week / overview.totalWeeks) * 100);
+
+  return (
+    <Card className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+      <div className="min-w-0">
+        <p className="label-micro">{overview.year.label}</p>
+        <p className="text-lg font-bold text-slate-900">
+          {overview.quarter?.label ?? 'Between quarters'}
+          {week === null ? null : (
+            <span className="font-medium text-slate-500">
+              {' '}
+              · Week {week} of {overview.totalWeeks}
+            </span>
+          )}
+        </p>
+      </div>
+
+      {progress === null ? (
+        <p className="text-sm text-slate-500">The quarter has not started yet.</p>
+      ) : (
+        <div className="w-full sm:w-64">
+          <div className="flex justify-between text-xs text-slate-500">
+            <span>Quarter progress</span>
+            <span className="tabular-nums">{progress}%</span>
+          </div>
+          <div aria-hidden className="mt-1.5 h-2 overflow-hidden rounded-full bg-slate-100">
+            <div className="h-full rounded-full bg-primary" style={{ width: `${progress}%` }} />
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+type TileHref = '#sunday-report' | '/admin/workforce' | '/admin/classes';
+
+/**
+ * One figure, the same shape every time: what it is, the number, what the number means, and where
+ * to act on it. Equal heights, so a row of them reads as a row.
+ */
+function Tile({
   icon,
   label,
   value,
-  detail,
+  of,
+  caption,
+  isWarning = false,
+  link,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string;
-  detail: string;
+  /** The whole the value is out of, shown smaller beside it. */
+  of?: string | undefined;
+  caption: string;
+  isWarning?: boolean;
+  link?: { href: TileHref; label: string };
 }) {
+  const linkClass =
+    '-ml-2 mt-2 inline-flex min-h-9 items-center gap-1 self-start rounded-lg px-2 text-sm font-medium text-primary hover:bg-primary-subtle';
+
   return (
-    <Card className="p-4">
+    <Card className="flex h-full flex-col p-4">
       <div className="flex items-center gap-2">
-        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-subtle text-primary">
+        <span
+          className={cn(
+            'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg',
+            isWarning ? 'bg-warning-subtle text-amber-600' : 'bg-primary-subtle text-primary',
+          )}
+        >
           {icon}
         </span>
         <p className="label-micro">{label}</p>
       </div>
-      <p className="mt-2 text-xl font-bold text-slate-900">{value}</p>
-      <p className="mt-0.5 truncate text-xs text-slate-500">{detail}</p>
+
+      <p className="mt-3 flex items-baseline gap-1 tabular-nums">
+        <span
+          className={cn('text-2xl font-bold', isWarning ? 'text-amber-700' : 'text-slate-900')}
+        >
+          {value}
+        </span>
+        {of === undefined ? null : (
+          <span className="text-sm font-medium text-slate-400">/ {of}</span>
+        )}
+      </p>
+      <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{caption}</p>
+
+      {link === undefined ? null : (
+        <div className="mt-auto">
+          {/* A hash is a jump within this page, which typed routes do not describe. */}
+          {link.href.startsWith('#') ? (
+            <a href={link.href} className={linkClass}>
+              {link.label}
+              <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+            </a>
+          ) : (
+            <Link href={link.href as Exclude<TileHref, '#sunday-report'>} className={linkClass}>
+              {link.label}
+              <ArrowRight aria-hidden className="h-3.5 w-3.5" />
+            </Link>
+          )}
+        </div>
+      )}
     </Card>
   );
 }

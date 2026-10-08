@@ -1,72 +1,88 @@
 import { describe, expect, it } from 'vitest';
-import { closesOn, daysRemaining, isEditable, sessionAccess } from './sessionAccess';
+import type { ChurchTime } from './clock';
+import { formatMinutes, isEditable, minutesRemaining, sessionAccess } from './sessionAccess';
 
 const SUNDAY = '2026-09-06';
 
+function at(date: string, time: string): ChurchTime {
+  return { date, time };
+}
+
 describe('sessionAccess', () => {
   it('opens on the session Sunday itself', () => {
-    expect(sessionAccess(SUNDAY, SUNDAY)).toBe('editable');
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '00:00'))).toBe('editable');
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '08:30'))).toBe('editable');
   });
 
-  it('stays open through the following Saturday', () => {
-    for (const today of [
-      '2026-09-07',
-      '2026-09-08',
-      '2026-09-09',
-      '2026-09-10',
-      '2026-09-11',
-      '2026-09-12',
-    ]) {
-      expect(sessionAccess(SUNDAY, today)).toBe('editable');
-    }
+  it('stays open through 10:14 and closes at 10:15', () => {
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '10:14'))).toBe('editable');
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '10:15'))).toBe('closed');
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '18:00'))).toBe('closed');
   });
 
-  it('closes once the next Sunday arrives', () => {
-    expect(sessionAccess(SUNDAY, '2026-09-13')).toBe('closed');
-  });
-
-  it('stays closed thereafter', () => {
-    expect(sessionAccess(SUNDAY, '2026-09-20')).toBe('closed');
-    expect(sessionAccess(SUNDAY, '2027-01-01')).toBe('closed');
+  it('stays closed for the rest of the week and after', () => {
+    expect(sessionAccess(SUNDAY, at('2026-09-07', '09:00'))).toBe('closed');
+    expect(sessionAccess(SUNDAY, at('2026-09-12', '09:00'))).toBe('closed');
+    expect(sessionAccess(SUNDAY, at('2027-01-01', '09:00'))).toBe('closed');
   });
 
   it('treats a later Sunday as future', () => {
-    expect(sessionAccess('2026-09-13', SUNDAY)).toBe('future');
-    expect(sessionAccess('2026-10-04', SUNDAY)).toBe('future');
+    expect(sessionAccess('2026-09-13', at(SUNDAY, '09:00'))).toBe('future');
+    expect(sessionAccess('2026-10-04', at(SUNDAY, '09:00'))).toBe('future');
   });
 
-  it('leaves exactly one Sunday editable at any moment', () => {
+  it('leaves exactly one Sunday editable on a Sunday morning', () => {
     const sundays = ['2026-08-30', '2026-09-06', '2026-09-13', '2026-09-20'];
 
     for (const today of sundays) {
-      const open = sundays.filter((sunday) => isEditable(sunday, today));
+      const open = sundays.filter((sunday) => isEditable(sunday, at(today, '09:00')));
       expect(open).toEqual([today]);
     }
   });
 
-  it('leaves one editable on a weekday too', () => {
+  it('leaves none editable on a weekday or a Sunday afternoon', () => {
     const sundays = ['2026-08-30', '2026-09-06', '2026-09-13'];
-    const open = sundays.filter((sunday) => isEditable(sunday, '2026-09-09'));
 
-    expect(open).toEqual(['2026-09-06']);
+    expect(sundays.filter((sunday) => isEditable(sunday, at('2026-09-09', '09:00')))).toEqual([]);
+    expect(sundays.filter((sunday) => isEditable(sunday, at(SUNDAY, '12:00')))).toEqual([]);
   });
 });
 
-describe('daysRemaining', () => {
-  it('counts down across the window', () => {
-    expect(daysRemaining(SUNDAY, SUNDAY)).toBe(7);
-    expect(daysRemaining(SUNDAY, '2026-09-10')).toBe(3);
-    expect(daysRemaining(SUNDAY, '2026-09-12')).toBe(1);
+describe('minutesRemaining', () => {
+  it('counts down to 10:15', () => {
+    expect(minutesRemaining(SUNDAY, at(SUNDAY, '08:00'))).toBe(135);
+    expect(minutesRemaining(SUNDAY, at(SUNDAY, '10:14'))).toBe(1);
   });
 
   it('reports nothing left once closed or still future', () => {
-    expect(daysRemaining(SUNDAY, '2026-09-13')).toBe(0);
-    expect(daysRemaining('2026-09-20', SUNDAY)).toBe(0);
+    expect(minutesRemaining(SUNDAY, at(SUNDAY, '10:15'))).toBe(0);
+    expect(minutesRemaining('2026-09-13', at(SUNDAY, '09:00'))).toBe(0);
   });
 });
 
-describe('closesOn', () => {
-  it('closes on the following Sunday', () => {
-    expect(closesOn(SUNDAY)).toBe('2026-09-13');
+describe('formatMinutes', () => {
+  it('reads as hours and minutes', () => {
+    expect(formatMinutes(135)).toBe('2 hours 15 minutes');
+    expect(formatMinutes(60)).toBe('1 hour');
+    expect(formatMinutes(1)).toBe('1 minute');
+    expect(formatMinutes(0)).toBe('0 minutes');
+  });
+});
+
+describe('open marking', () => {
+  it('opens every Sunday, past and future, at any time', () => {
+    expect(sessionAccess('2026-08-30', at(SUNDAY, '18:00'), true)).toBe('editable');
+    expect(sessionAccess('2026-10-04', at(SUNDAY, '09:00'), true)).toBe('editable');
+    expect(isEditable(SUNDAY, at('2026-09-09', '23:59'), true)).toBe(true);
+  });
+
+  it('keeps the real rule when switched off', () => {
+    expect(sessionAccess('2026-08-30', at(SUNDAY, '09:00'), false)).toBe('closed');
+    expect(sessionAccess('2026-10-04', at(SUNDAY, '09:00'), false)).toBe('future');
+  });
+
+  it('is off unless the deployment switches it on', () => {
+    // The test run sets no NEXT_PUBLIC_OPEN_MARKING, so the default must be the real rule.
+    expect(sessionAccess(SUNDAY, at(SUNDAY, '10:15'))).toBe('closed');
   });
 });

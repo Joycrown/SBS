@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isSunday } from './calendar';
-import { DEFAULT_QUARTERS, canActivateYear, previewSchoolYear } from './schoolYear';
+import type { Quarter } from '@/lib/data/types';
+import { DEFAULT_QUARTERS, canActivateYear, previewSchoolYear, quarterOn } from './schoolYear';
 
 describe('previewSchoolYear', () => {
   it('starts on the first Sunday on or after the given date', () => {
@@ -107,5 +108,42 @@ describe('canActivateYear', () => {
     expect(
       canActivateYear({ ...base, hasActiveYear: true, quarterCount: 2 }).block,
     ).toBe('another_active');
+  });
+});
+
+describe('quarterOn', () => {
+  function quarter(ordinal: 1 | 2, startsOn: string, endsOn: string): Quarter {
+    return {
+      id: `q${ordinal}`,
+      schoolYearId: 'year',
+      ordinal,
+      label: `Quarter ${ordinal}`,
+      startsOn,
+      endsOn,
+      lessonCount: 12,
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+  }
+
+  // Given out of order, as nothing promises the caller sorted them.
+  const quarters = [quarter(2, '2026-11-08', '2027-01-31'), quarter(1, '2026-08-02', '2026-11-01')];
+
+  it('finds the quarter a date falls in', () => {
+    expect(quarterOn(quarters, '2026-10-11')?.ordinal).toBe(1);
+    expect(quarterOn(quarters, '2026-11-08')?.ordinal).toBe(2);
+    expect(quarterOn(quarters, '2026-12-20')?.ordinal).toBe(2);
+  });
+
+  it('keeps the quarter just finished in the gap before the next begins', () => {
+    expect(quarterOn(quarters, '2026-11-04')?.ordinal).toBe(1);
+  });
+
+  it('falls back to the first before the year opens and the last after it closes', () => {
+    expect(quarterOn(quarters, '2026-07-01')?.ordinal).toBe(1);
+    expect(quarterOn(quarters, '2027-03-01')?.ordinal).toBe(2);
+  });
+
+  it('is null for a year with no quarters', () => {
+    expect(quarterOn([], '2026-10-11')).toBeNull();
   });
 });

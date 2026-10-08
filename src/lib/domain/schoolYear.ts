@@ -1,4 +1,4 @@
-import type { DateOnly } from '@/lib/data/types';
+import type { DateOnly, Quarter } from '@/lib/data/types';
 import { addDays, nextSunday, quarterSundays } from './calendar';
 
 export interface QuarterPlanInput {
@@ -97,3 +97,21 @@ export const ACTIVATION_MESSAGE: Record<ActivationBlock, string> = {
   no_quarters: 'A school year needs exactly four quarters before it can be activated.',
   bad_allowance: 'Allowances cannot be negative.',
 };
+
+/**
+ * The quarter a date falls in, for screens that open on "this quarter".
+ *
+ * Between quarters — the days after one's revision Sunday and before the next one begins — that is
+ * the quarter just finished, since its last Sunday is the most recent. Before the year opens it is
+ * the first quarter, and after it closes the last, so a screen always has one to show.
+ */
+export function quarterOn(quarters: readonly Quarter[], on: DateOnly): Quarter | null {
+  const ordered = [...quarters].sort((a, b) => a.ordinal - b.ordinal);
+
+  return (
+    ordered.find((quarter) => quarter.startsOn <= on && on <= quarter.endsOn) ??
+    ordered.filter((quarter) => quarter.startsOn <= on).at(-1) ??
+    ordered[0] ??
+    null
+  );
+}

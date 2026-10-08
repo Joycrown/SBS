@@ -1,12 +1,29 @@
-import { absenceLetter, type AbsenceStage } from '@/lib/email/pastoral';
+import {
+  absenceLetter,
+  classWelcomeLetter,
+  visitorFollowUpLetter,
+  visitorWelcomeLetter,
+  workforceAbsenceLetter,
+  type AbsenceStage,
+  type WorkforceAbsenceMoment,
+  type WorkforceDay,
+} from '@/lib/email/pastoral';
 import {
   accountReadyEmail,
+  lastFreeThursdayEmail,
   passApprovedEmail,
   passDeclinedEmail,
   passwordResetEmail,
   prepLinkEmail,
+  type PrepLinkReason,
 } from '@/lib/email/transactional';
 import type { EmailMessage } from '@/lib/email/send';
+
+const TO = 'preview@example.com';
+const THURSDAY = '3 September 2026';
+
+/** Written surname-first on purpose, so the preview shows the greeting finding "Grace". */
+const WORKER = { to: TO, fullName: 'Adeyemi Grace', surname: 'Adeyemi' };
 
 /**
  * Renders any template in the browser so copy and layout can be reviewed without sending. The
@@ -18,41 +35,56 @@ const SAMPLES: Record<string, () => EmailMessage> = {
   'absence-3': () => absence(3),
   'absence-4': () => absence(4),
   'absence-5': () => absence(5),
-  'pass-approved': () =>
-    passApprovedEmail({
-      to: 'preview@example.com',
-      fullName: 'Grace Adeyemi',
-      sessionDate: '3 September 2026',
-    }),
-  'pass-declined': () =>
+  'account-ready': () => accountReadyEmail({ ...WORKER, phone: '08030000002' }),
+  'prep-link-always-remote': () => prepLink('always_remote'),
+  'prep-link-free-thursday': () => prepLink('free_thursday'),
+  'prep-link-extra-pass': () => prepLink('extra_pass'),
+  'prep-link-combined': () => prepLink('combined'),
+  'pass-approved': () => passApprovedEmail({ ...WORKER, sessionDate: THURSDAY }),
+  'pass-declined-with-reason': () =>
     passDeclinedEmail({
-      to: 'preview@example.com',
-      fullName: 'Grace Adeyemi',
-      sessionDate: '3 September 2026',
-      reason: 'We need everyone in the room this week.',
+      ...WORKER,
+      sessionDate: THURSDAY,
+      reason: 'We need everyone in the room this week for the new quarter’s outline.',
     }),
-  'account-ready': () =>
-    accountReadyEmail({
-      to: 'preview@example.com',
-      fullName: 'Grace Adeyemi',
-      phone: '08030000002',
-    }),
-  'prep-link': () =>
-    prepLinkEmail({
-      to: 'preview@example.com',
-      fullName: 'Grace Adeyemi',
-      sessionDate: '3 September 2026',
-      isAlwaysRemote: false,
-    }),
+  'pass-declined-without-reason': () => passDeclinedEmail({ ...WORKER, sessionDate: THURSDAY }),
   'password-reset': () =>
-    passwordResetEmail({
-      to: 'preview@example.com',
-      actionUrl: 'https://example.com/reset-password#sample',
+    passwordResetEmail({ to: TO, actionUrl: 'https://example.com/reset-password#sample' }),
+  'last-free-thursday': () => lastFreeThursdayEmail({ ...WORKER, allowance: 5 }),
+  'workforce-thursday-first': () => workforce('thursday', 'first'),
+  'workforce-thursday-repeated': () => workforce('thursday', 'repeated'),
+  'workforce-sunday-first': () => workforce('sunday', 'first'),
+  'workforce-sunday-repeated': () => workforce('sunday', 'repeated'),
+  'visitor-welcome-invited': () =>
+    visitorWelcomeLetter({
+      to: TO,
+      firstName: 'Titilayo',
+      className: 'Adults 2',
+      visitDate: '6 September 2026',
+      invitedBy: 'Sister Bisi Oladipo',
     }),
+  'visitor-welcome': () =>
+    visitorWelcomeLetter({
+      to: TO,
+      firstName: 'Emeka',
+      className: 'Youths 1',
+      visitDate: '6 September 2026',
+    }),
+  'visitor-follow-up': () => visitorFollowUpLetter({ to: TO, firstName: 'Titilayo' }),
+  'class-welcome': () =>
+    classWelcomeLetter({ to: TO, firstName: 'Titilayo', className: 'Adults 2' }),
 };
 
 function absence(stage: AbsenceStage): EmailMessage {
-  return absenceLetter({ to: 'preview@example.com', firstName: 'Adebayo', stage });
+  return absenceLetter({ to: TO, firstName: 'Adebayo', stage });
+}
+
+function prepLink(reason: PrepLinkReason): EmailMessage {
+  return prepLinkEmail({ ...WORKER, sessionDate: THURSDAY, reason, allowance: 5 });
+}
+
+function workforce(day: WorkforceDay, moment: WorkforceAbsenceMoment): EmailMessage {
+  return workforceAbsenceLetter({ to: TO, firstName: 'Tunde', day, moment });
 }
 
 /*

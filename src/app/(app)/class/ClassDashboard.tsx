@@ -18,6 +18,15 @@ import { TODAY } from '@/lib/domain/clock';
 import type { ClassWithContext, QuarterClassSummary, VisitorRecord } from '@/lib/data/repository';
 import type { Quarter, Uuid } from '@/lib/data/types';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
+import {
+  formatMinutes,
+  minutesRemaining,
+  OPEN_MARKING,
+  OPEN_MARKING_MESSAGE,
+  REGISTER_CLOSES_LABEL,
+  sessionAccess,
+} from '@/lib/domain/sessionAccess';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 
 interface LoadedState {
   context: ClassWithContext;
@@ -32,6 +41,7 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
   const quarter = session?.quarter ?? null;
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const now = useChurchNow();
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -106,6 +116,9 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
         : summary.currentSessionRecorded < enrolled
           ? 'in_progress'
           : 'complete';
+  const isMarkingOpen =
+    summary.currentSession !== null &&
+    sessionAccess(summary.currentSession.sessionDate, now) === 'editable';
 
   return (
     <div className="space-y-3">
@@ -135,11 +148,25 @@ export function ClassDashboard({ classId }: { classId: Uuid }) {
                   ? `${summary.currentSessionRecorded} of ${enrolled} recorded for ${summary.currentSession.sessionDate}.`
                   : `Nothing recorded yet for ${summary.currentSession.sessionDate}.`}
             </p>
+            {/* Said up front, so the register is opened in time rather than found locked. */}
+            <p className="mt-1 text-xs text-slate-500">
+              {OPEN_MARKING
+                ? OPEN_MARKING_MESSAGE
+                : isMarkingOpen
+                  ? `Marking closes at ${REGISTER_CLOSES_LABEL} today — ${formatMinutes(
+                      minutesRemaining(summary.currentSession.sessionDate, now),
+                    )} left.`
+                  : `Registers can only be marked on Sunday, until ${REGISTER_CLOSES_LABEL}.`}
+            </p>
             <Link
               href="/class/register"
               className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-light focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              {registerStatus === 'not_started' ? 'Start the register' : 'Open the register'}
+              {!isMarkingOpen
+                ? 'View the register'
+                : registerStatus === 'not_started'
+                  ? 'Start the register'
+                  : 'Open the register'}
               <ArrowRight aria-hidden className="h-4 w-4" />
             </Link>
           </>

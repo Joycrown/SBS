@@ -9,7 +9,7 @@ import { endSession } from '@/lib/auth/session';
 import type { AppRole } from '@/lib/data/types';
 import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain/navigation';
 import { OfflineBanner } from './OfflineBanner';
-import { PretendDateBanner } from './PretendDateBanner';
+import { OpenMarkingBanner } from './OpenMarkingBanner';
 import { Sidebar } from './Sidebar';
 import { usePendingPassRequests } from './usePendingPassRequests';
 import { useSession } from './SessionProvider';
@@ -20,6 +20,11 @@ export interface AppShellProps {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
+  /**
+   * The whole screen for the page: no sidebar and no header, for a display meant to be read from
+   * across a room. Everything the shell checks — signed in, permitted, set up — still applies.
+   */
+  isBare?: boolean;
   children: React.ReactNode;
 }
 
@@ -37,7 +42,7 @@ function roleLabel(session: { className: string | null; roles: readonly AppRole[
   return 'Workforce';
 }
 
-export function AppShell({ title, subtitle, actions, children }: AppShellProps) {
+export function AppShell({ title, subtitle, actions, isBare = false, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { session, isReady, loadError, retry } = useSession();
@@ -60,7 +65,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
    */
   const pendingPasses = usePendingPassRequests(
     session?.schoolYearId ?? '',
-    session?.roles.includes('super_admin') ?? false,
+    !isBare && (session?.roles.includes('super_admin') ?? false),
   );
 
   // A role cannot reach every route, so land them somewhere they can rather than rendering a screen
@@ -101,6 +106,14 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
    * the page title appear immediately and the layout does not jump once the roles arrive — the
    * sidebar is the one part that cannot be drawn yet, because which items it holds depends on them.
    */
+  if (!isReady && isBare) {
+    return (
+      <div className="flex h-dvh items-center justify-center">
+        <Spinner label="Loading your account" />
+      </div>
+    );
+  }
+
   if (!isReady) {
     return (
       <div data-viewport-locked className="flex h-dvh overflow-hidden">
@@ -167,6 +180,16 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
     );
   }
 
+  if (isBare) {
+    return (
+      <div className="flex min-h-dvh flex-col">
+        <OpenMarkingBanner />
+        <OfflineBanner />
+        <main className="flex flex-1 flex-col">{isPermitted ? children : null}</main>
+      </div>
+    );
+  }
+
   return (
     /* The shell owns the viewport and the main pane scrolls on its own, so a wheel over the
        sidebar cannot move the page behind it. */
@@ -182,7 +205,7 @@ export function AppShell({ title, subtitle, actions, children }: AppShellProps) 
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <PretendDateBanner />
+        <OpenMarkingBanner />
         <OfflineBanner />
         <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 backdrop-blur">
           <div className="flex items-center gap-3 px-4 py-3">

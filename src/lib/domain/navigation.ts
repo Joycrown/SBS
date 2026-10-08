@@ -12,7 +12,8 @@ export type NavIcon =
   | 'account'
   | 'passes'
   | 'shield'
-  | 'attendance';
+  | 'attendance'
+  | 'live';
 
 /** Kept as a literal union so Next's typed routes can validate every nav destination. */
 export type NavHref =
@@ -26,6 +27,7 @@ export type NavHref =
   | '/admin/reshuffle'
   | '/admin/reports'
   | '/admin/administrators'
+  | '/live'
   | '/class'
   | '/class/register'
   | '/class/students'
@@ -34,7 +36,7 @@ export type NavHref =
   | '/me/prep'
   | '/me/account';
 
-export type NavSection = 'administration' | 'class' | 'personal';
+export type NavSection = 'school' | 'administration' | 'class' | 'personal';
 
 export interface NavItem {
   href: NavHref;
@@ -48,12 +50,24 @@ export interface NavItem {
 }
 
 export const SECTION_LABEL: Record<NavSection, string> = {
+  school: 'Sunday school',
   administration: 'Administration',
   class: 'My class',
   personal: 'Me',
 };
 
 export const NAV_ITEMS: readonly NavItem[] = [
+  /*
+   * Everyone signed in, and first. The live count is the one screen the whole school shares on a
+   * Sunday morning, whatever else each person does.
+   */
+  {
+    href: '/live',
+    label: 'Live attendance',
+    icon: 'live',
+    section: 'school',
+    roles: ['super_admin', 'admin', 'workforce'],
+  },
   {
     href: '/admin',
     label: 'Dashboard',
@@ -274,7 +288,7 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-const SECTION_ORDER: readonly NavSection[] = ['administration', 'class', 'personal'];
+const SECTION_ORDER: readonly NavSection[] = ['school', 'administration', 'class', 'personal'];
 
 export function groupNavItems(items: readonly NavItem[]): NavGroup[] {
   return SECTION_ORDER.flatMap((section) => {

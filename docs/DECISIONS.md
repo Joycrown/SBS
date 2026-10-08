@@ -38,8 +38,9 @@ workforce as well as Super Admin.
 - A class has 2 teachers + 1 secretary. Position is a label; write permissions are identical.
 - One person is assigned to at most one class per school year.
 - Class-level assignment is scoped to a single school year.
-- Class workforce may record a Sunday from that day until the next one arrives, a seven-day window
-  counted from the session date. After that it is read-only for them.
+- Class workforce may record a Sunday only on the day itself, until **10:15am** Lagos time. After
+  that it is read-only for them. (Until October 2026 this was a seven-day window, closing when the
+  next Sunday arrived.)
 - Super Admin may edit any record at any time, from the student profile.
 
 ## Sessions
@@ -136,7 +137,7 @@ bypass it. Migration `0003_row_level_security.sql` holds the policies.
 | Rule | Enforcement |
 | --- | --- |
 | Workforce read and write only their own class | `my_class_ids()` resolves the assignment for the active year |
-| Register writes only inside the seven-day window | `session_is_open(session_date)` in the policy predicate |
+| Register writes only on the Sunday, until 10:15am | `session_is_open(session_date)` in the policy predicate |
 | Super Admin edits any Sunday at any time | `is_super_admin()` short-circuits every policy |
 | A worker sees only their own prep and Sunday records | `profile_id = current_profile_id()` |
 | Workforce cannot grant themselves a pass | Insert policy requires `consumed_allowance` true and `granted_by` null |
@@ -208,6 +209,17 @@ Sunday is open follow the church's calendar, so a worker travelling abroad must 
 Sunday from the one their class is recording. It is evaluated once per page load: screens compare
 dates during a render pass, and a value that changed mid-render could show a Sunday as both open and
 closed.
+
+The 10:15am cutoff needs the time as well, and a register open on a phone at 10:14 must lock itself
+a minute later. Screens that show it hold `churchNow()` in state through `useChurchNow`, which
+re-reads it every 15 seconds — one value per render, but never a stale one for long. The database
+reads the same clock through `church_now()`, and the two close at the same minute.
+
+There is no pretend date. Testing environments switch on **open marking** instead — every Sunday
+editable at any time — with `NEXT_PUBLIC_OPEN_MARKING=true` in the app and `marking_policy` in the
+database (`scripts/open-marking.mjs`). Both refuse production, so there the 10:15am rule always
+holds. Wording about the day itself, such as the live count saying "so far", follows the real
+Sunday rather than the switch.
 
 ## Brand
 

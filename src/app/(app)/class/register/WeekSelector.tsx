@@ -2,8 +2,9 @@
 
 import { useEffect, useRef } from 'react';
 import { Card } from '@/components/ui';
-import type { ClassSession, DateOnly, Quarter, Uuid } from '@/lib/data/types';
+import type { ClassSession, Quarter, Uuid } from '@/lib/data/types';
 import { parseDateOnly } from '@/lib/domain/calendar';
+import type { ChurchTime } from '@/lib/domain/clock';
 import { sessionAccess } from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
 
@@ -11,7 +12,7 @@ export interface WeekSelectorProps {
   sessions: readonly ClassSession[];
   quarter: Quarter;
   activeId: Uuid;
-  today: DateOnly;
+  now: ChurchTime;
   onSelect: (id: Uuid) => void;
   /** Called instead of onSelect when a workforce member taps a Sunday that has not happened. */
   onBlocked: (session: ClassSession) => void;
@@ -24,7 +25,7 @@ export function WeekSelector({
   sessions,
   quarter,
   activeId,
-  today,
+  now,
   onSelect,
   onBlocked,
   canOpenAnySession,
@@ -52,7 +53,7 @@ export function WeekSelector({
         {sessions.map((session) => {
           const isActive = session.id === activeId;
           const date = parseDateOnly(session.sessionDate);
-          const access = sessionAccess(session.sessionDate, today);
+          const access = sessionAccess(session.sessionDate, now);
           const isPast = access === 'closed';
           const isFuture = access === 'future' && !canOpenAnySession;
 
