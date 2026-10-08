@@ -7,7 +7,7 @@ import { formatDate } from '@/lib/domain/calendar';
 // server process that outlives a single day.
 import { today } from '@/lib/domain/clock';
 import { sendEmail } from '@/lib/email/send';
-import { prepLinkEmail } from '@/lib/email/transactional';
+import { prepLinkEmail, type PrepLinkReason } from '@/lib/email/transactional';
 
 /**
  * Wednesday: sends the join link for tomorrow's preparatory class.
@@ -63,8 +63,10 @@ export async function GET(request: Request): Promise<Response> {
         prepLinkEmail({
           to: person.email,
           fullName: person.fullName,
+          surname: person.surname,
           sessionDate,
-          isAlwaysRemote: person.isAlwaysRemote,
+          reason: person.reason,
+          allowance: year.freeThursdayAllowance,
         }),
       );
       return { email: person.email, ...outcome };
@@ -89,12 +91,16 @@ export async function GET(request: Request): Promise<Response> {
 interface Recipient {
   email: string;
   fullName: string;
-  isAlwaysRemote: boolean;
+  surname: string | null;
+  reason: PrepLinkReason;
 }
 
 /**
- * The same rule `getPrepRoomAccess` applies when someone actually joins: always-remote, a pass for
- * this week, or a combined session the whole workforce attends online.
+ * The same rule `getPrepRoomAccess` applies when someone actually joins: always-remote, an approved
+ * pass for this week, or a combined session the whole workforce attends online.
+ *
+ * Approved means granted or consumed. A request still awaiting a decision is a row in the same
+ * table, and emailing its owner a link the room would then refuse is worse than sending nothing.
  */
 async function eligibleRecipients(
   client: Client,
@@ -104,35 +110,46 @@ async function eligibleRecipients(
   const profiles = unwrap(
     await client
       .from('profiles')
-      .select('id, full_name, email, is_always_remote')
+      .select('id, full_name, surname, email, is_always_remote')
       .eq('is_active', true),
     'Loading the workforce',
   );
 
-  if (mode === 'combined') {
-    return profiles.map(toRecipient);
-  }
+  const passes: { profile_id: string; consumed_allowance: boolean }[] =
+    mode === 'combined'
+      ? []
+      : unwrap(
+          await client
+            .from('pass_requests')
+            .select('profile_id, consumed_allowance')
+            .eq('prep_session_id', prepSessionId)
+            .in('status', ['granted', 'consumed']),
+          'Loading this week’s passes',
+        );
 
-  const passes = unwrap(
-    await client.from('pass_requests').select('profile_id').eq('prep_session_id', prepSessionId),
-    'Loading this week’s passes',
-  );
+  const spentAllowance = new Map(passes.map((row) => [row.profile_id, row.consumed_allowance]));
 
-  const withPass = new Set(passes.map((row) => row.profile_id));
+  return profiles.flatMap((profile) => {
+    const reason = linkReason(profile.is_always_remote, mode, spentAllowance.get(profile.id));
 
-  return profiles
-    .filter((profile) => profile.is_always_remote || withPass.has(profile.id))
-    .map(toRecipient);
+    return reason === null
+      ? []
+      : [{ email: profile.email, fullName: profile.full_name, surname: profile.surname, reason }];
+  });
 }
 
-function toRecipient(profile: {
-  full_name: string;
-  email: string;
-  is_always_remote: boolean;
-}): Recipient {
-  return {
-    email: profile.email,
-    fullName: profile.full_name,
-    isAlwaysRemote: profile.is_always_remote,
-  };
+/**
+ * Why someone may join online, which decides what the letter tells them about their free Thursdays.
+ * Null for anyone with no reason to: they are expected in the room.
+ */
+function linkReason(
+  isAlwaysRemote: boolean,
+  mode: string,
+  consumedAllowance: boolean | undefined,
+): PrepLinkReason | null {
+  if (isAlwaysRemote) return 'always_remote';
+  if (mode === 'combined') return 'combined';
+  if (consumedAllowance === undefined) return null;
+
+  return consumedAllowance ? 'free_thursday' : 'extra_pass';
 }

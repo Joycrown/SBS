@@ -45,7 +45,14 @@ interface Fixture {
   ownStudentId: Uuid;
   otherStudentId: Uuid;
   closedSessionId: Uuid | null;
+  futureSessionId: Uuid | null;
   prepSessionId: Uuid;
+}
+
+/** The database's open-marking switch before the run, put back afterwards. */
+interface SavedPolicy {
+  is_open: boolean;
+  reason: string;
 }
 
 describe.skipIf(!enabled)('Row level security for a class teacher', () => {
@@ -53,6 +60,18 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
   let teacher: SupabaseRepository;
   let raw: SupabaseClient;
   let fixture: Fixture;
+  let savedPolicy: SavedPolicy | null = null;
+
+  /*
+   * Flips the database's open-marking switch for one test. The run is against staging, where it is
+   * normally on, so each test says which rule it is proving rather than inheriting whatever is set.
+   */
+  async function setOpenMarking(isOpen: boolean): Promise<void> {
+    await admin.from('marking_policy').delete().eq('id', true);
+    if (isOpen) {
+      await admin.from('marking_policy').insert({ is_open: true, reason: 'rls.test.ts' });
+    }
+  }
 
   beforeAll(async () => {
     const url = env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -141,7 +160,7 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
 
     const today = new Date().toISOString().slice(0, 10);
 
-    // The most recent Sunday that has happened, which is inside the edit window.
+    // The most recent Sunday that has happened, marked below with open marking switched on.
     const openSessions = (await admin
       .from('class_sessions')
       .select('id, class_id, session_date')
@@ -153,12 +172,27 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
     const ownSession = openSessions.data.find((row) => row.class_id === own!.id)!;
     const otherSession = openSessions.data.find((row) => row.class_id === other!.id)!;
 
-    // A Sunday more than seven days old, whose window has closed.
+    // Any Sunday before today, which the 10:15 rule has closed whatever the time.
     const closed = openSessions.data.find(
-      (row) =>
-        row.class_id === own!.id &&
-        Date.now() - new Date(`${row.session_date}T00:00:00Z`).getTime() > 8 * 86_400_000,
+      (row) => row.class_id === own!.id && row.session_date < today,
     );
+
+    // A Sunday at least two days off, so Lagos running an hour ahead of UTC can never make it today.
+    const twoDaysOut = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    const future = (await admin
+      .from('class_sessions')
+      .select('id')
+      .eq('class_id', own!.id)
+      .gte('session_date', twoDaysOut)
+      .order('session_date')
+      .limit(1)
+      .maybeSingle()) as { data: { id: Uuid } | null };
+
+    const previous = (await admin
+      .from('marking_policy')
+      .select('is_open, reason')
+      .maybeSingle()) as { data: SavedPolicy | null };
+    savedPolicy = previous.data;
 
     const prep = (await admin
       .from('prep_sessions')
@@ -178,6 +212,7 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
       ownStudentId: students.data[0]!.id,
       otherStudentId: students.data[1]!.id,
       closedSessionId: closed?.id ?? null,
+      futureSessionId: future.data?.id ?? null,
       prepSessionId: prep.data.id,
     };
 
@@ -197,6 +232,11 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
   });
 
   afterAll(async () => {
+    if (admin !== undefined) {
+      await admin.from('marking_policy').delete().eq('id', true);
+      if (savedPolicy !== null) await admin.from('marking_policy').insert(savedPolicy);
+    }
+
     if (fixture === undefined) return;
 
     await admin.from('students').delete().in('id', [fixture.ownStudentId, fixture.otherStudentId]);
@@ -231,6 +271,8 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
   });
 
   it('marks its own register', async () => {
+    // Open marking lifts the time rule only, so this proves the class scoping on any day of the week.
+    await setOpenMarking(true);
     const entry = await teacher.saveRegisterEntry({
       classSessionId: fixture.ownSessionId,
       studentId: fixture.ownStudentId,
@@ -242,7 +284,8 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
     expect(entry.studentId).toBe(fixture.ownStudentId);
   });
 
-  it('cannot mark another class register', async () => {
+  it('cannot mark another class register, even with open marking on', async () => {
+    await setOpenMarking(true);
     await expect(
       teacher.saveRegisterEntry({
         classSessionId: fixture.otherSessionId,
@@ -255,6 +298,7 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
   });
 
   it('cannot edit a Sunday whose window has closed', async () => {
+    await setOpenMarking(false);
     if (fixture.closedSessionId === null) {
       // Early in a year there may be no Sunday old enough; the policy is proven by the others.
       expect(fixture.closedSessionId).toBeNull();
@@ -268,6 +312,25 @@ describe.skipIf(!enabled)('Row level security for a class teacher', () => {
         attendance: 'absent',
         participationScore: 0,
         classworkScore: 0,
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('cannot mark a Sunday that has not come', async () => {
+    await setOpenMarking(false);
+    if (fixture.futureSessionId === null) {
+      // Late in a year there may be no Sunday left ahead; the closed case proves the rule.
+      expect(fixture.futureSessionId).toBeNull();
+      return;
+    }
+
+    await expect(
+      teacher.saveRegisterEntry({
+        classSessionId: fixture.futureSessionId,
+        studentId: fixture.ownStudentId,
+        attendance: 'present',
+        participationScore: 5,
+        classworkScore: 5,
       }),
     ).rejects.toThrow();
   });

@@ -56,6 +56,8 @@ const EXPECTED_TABLES = [
   'prep_access_tokens',
   'pass_requests',
   'sunday_attendance',
+  'live_attendance_pulse',
+  'marking_policy',
   'audit_log',
 ];
 

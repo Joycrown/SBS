@@ -10,6 +10,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   Mic,
+  Radio,
   Ticket,
   UserCog,
   ShieldCheck,
@@ -40,6 +41,7 @@ const ICONS: Record<NavIcon, typeof LayoutDashboard> = {
   shield: ShieldCheck,
   passes: Ticket,
   attendance: UserCheck,
+  live: Radio,
 };
 
 export interface SidebarProps {

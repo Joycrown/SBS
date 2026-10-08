@@ -1,6 +1,7 @@
 import { CHURCH_NAME, CHURCH_SHORT_NAME, SCHOOL_NAME } from '@/lib/config/church';
 import { brandLogoUrl } from './config';
 import type { EmailMessage } from './send';
+import { unescapeHtml } from './text';
 
 /**
  * Email has no cascade and no webfonts worth relying on, so every rule is inline and every family
@@ -178,8 +179,10 @@ export function letterText(options: {
   signature?: { name: string; title: string };
   postscript?: string;
 }): string {
-  // Body copy may carry light emphasis for the HTML half; tags must never reach a plain reader.
-  const lines: string[] = options.paragraphs.map(stripTags);
+  // Body copy may carry light emphasis for the HTML half; tags must never reach a plain reader, and
+  // neither must the escaping that kept a typed name or reason from being read as markup.
+  const plain = (value: string): string => unescapeHtml(stripTags(value));
+  const lines: string[] = options.paragraphs.map(plain);
 
   if (options.action !== undefined) {
     lines.push('', options.action.label + ':', options.action.href);
@@ -188,7 +191,7 @@ export function letterText(options: {
     lines.push('', options.signature.name, options.signature.title);
   }
   if (options.postscript !== undefined) {
-    lines.push('', stripTags(options.postscript));
+    lines.push('', plain(options.postscript));
   }
 
   lines.push('', '--', `${SCHOOL_NAME}`, CHURCH_SHORT_NAME);

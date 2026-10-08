@@ -46,7 +46,7 @@ export async function POST(request: Request): Promise<Response> {
   // Service role to read the addresses: an invited profile has no session of its own yet.
   const { data, error } = await serviceClient()
     .from('profiles')
-    .select('id, full_name, phone, email')
+    .select('id, full_name, surname, phone, email')
     .in('id', profileIds);
 
   if (error !== null || data === null) {
@@ -59,6 +59,7 @@ export async function POST(request: Request): Promise<Response> {
         accountReadyEmail({
           to: profile.email,
           fullName: profile.full_name,
+          surname: profile.surname,
           phone: profile.phone,
         }),
       );

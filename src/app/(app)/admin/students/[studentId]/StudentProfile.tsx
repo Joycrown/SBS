@@ -36,6 +36,7 @@ import { ATTENDANCE_LABEL, END_REASON_LABEL } from '@/lib/domain/labels';
 import { Button, MarkStudentModal, useToast, type MarkTarget } from '@/components/ui';
 import { sessionAccess } from '@/lib/domain/sessionAccess';
 import { TODAY } from '@/lib/domain/clock';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 import { cn } from '@/lib/utils/cn';
 
 const MONTHS = [
@@ -72,6 +73,7 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
   const [recordCount, setRecordCount] = useState<number | null>(null);
   const [pendingAction, setPendingAction] = useState<'archive' | 'delete' | null>(null);
   const [isWorking, setWorking] = useState(false);
+  const now = useChurchNow();
 
   const load = useCallback(async () => {
     setLoadError(null);
@@ -290,7 +292,7 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
         ) : null}
         <ul className="divide-y divide-slate-100">
           {sessions.slice(0, VISIBLE_SESSIONS).map((row) => {
-            const access = sessionAccess(row.session.sessionDate, TODAY);
+            const access = sessionAccess(row.session.sessionDate, now);
             const marked = row.entry !== null;
 
             return (

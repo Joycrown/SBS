@@ -15,8 +15,10 @@ import {
 } from '@/components/ui';
 import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
+import { notifyClassWelcome } from '@/lib/email/client';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
-import { TODAY } from '@/lib/domain/clock';
+import { churchNow } from '@/lib/domain/clock';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 import type { ClassSession, Quarter, Student, Uuid } from '@/lib/data/types';
 import type { RosterRow, VisitorRosterRow } from '@/lib/data/repository';
 import {
@@ -27,7 +29,16 @@ import {
   type RegisterRowState,
 } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
-import { ACCESS_MESSAGE, closesOn, daysRemaining, sessionAccess } from '@/lib/domain/sessionAccess';
+import { quarterOn } from '@/lib/domain/schoolYear';
+import {
+  ACCESS_MESSAGE,
+  formatMinutes,
+  OPEN_MARKING,
+  OPEN_MARKING_MESSAGE,
+  minutesRemaining,
+  REGISTER_CLOSES_LABEL,
+  sessionAccess,
+} from '@/lib/domain/sessionAccess';
 import { cn } from '@/lib/utils/cn';
 import { OfferingCard } from './OfferingCard';
 import { VisitorModal } from './VisitorModal';
@@ -61,6 +72,8 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
   const { session: appSession } = useSession();
   const schoolYearId = appSession?.schoolYearId ?? null;
   const { notify } = useToast();
+  // Kept current so the register locks itself at 10:15 if it is open on someone's phone.
+  const now = useChurchNow();
 
   const [state, setState] = useState<LoadedState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -91,17 +104,23 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         // one screen that is opened by every class, on a phone, every Sunday morning.
         if (schoolYearId === null) throw new Error('No active school year');
 
+        // Read here rather than from `now`, which would rebuild this callback — and reload the
+        // whole register — every time the minute changed.
+        const moment = churchNow();
+
+        // The quarter today falls in. This was the year's first quarter whatever the date, which
+        // left every class from the second quarter on with no Sunday to mark.
         const quarters = await repository.listQuarters(schoolYearId);
-        const quarter = quarters[0];
-        if (quarter === undefined) throw new Error('No quarters defined');
+        const quarter = quarterOn(quarters, moment.date);
+        if (quarter === null) throw new Error('No quarters defined');
 
         const sessions = await repository.listQuarterSessions(classId, quarter.id);
+        // The most recent Sunday that has arrived: today's when it is Sunday, which is also the only
+        // one open under the 10:15 rule. Not "the first editable one" — with open marking every
+        // Sunday is editable, and that would open week 1.
         const session =
           sessions.find((candidate) => candidate.id === sessionId) ??
-          sessions.find(
-            (candidate) => sessionAccess(candidate.sessionDate, TODAY) === 'editable',
-          ) ??
-          [...sessions].reverse().find((candidate) => candidate.sessionDate <= TODAY) ??
+          [...sessions].reverse().find((candidate) => candidate.sessionDate <= moment.date) ??
           sessions[0];
         if (session === undefined) throw new Error('No sessions for this quarter');
 
@@ -277,11 +296,12 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
     () => (state === null ? 0 : visitorsPresent(state.visitorRows)),
     [state],
   );
-  const access = state === null ? 'editable' : sessionAccess(state.session.sessionDate, TODAY);
+  const access = state === null ? 'editable' : sessionAccess(state.session.sessionDate, now);
   const isLocked = state?.session.lockedAt !== null && state?.session.lockedAt !== undefined;
-  // Workforce lose write access once the seven-day window closes; Super Admin edits from the
-  // student profile instead.
+  // Workforce lose write access at 10:15 on the Sunday; Super Admin edits from the student profile
+  // instead.
   const isReadOnly = isLocked || access !== 'editable';
+  const minutesLeft = state === null ? 0 : minutesRemaining(state.session.sessionDate, now);
 
   if (isBusy && state === null) {
     return (
@@ -316,7 +336,7 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         sessions={state.sessions}
         quarter={state.quarter}
         activeId={state.session.id}
-        today={TODAY}
+        now={now}
         canOpenAnySession={false}
         onSelect={(id) => void loadSession(id)}
         onBlocked={setBlocked}
@@ -404,10 +424,16 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         )}
 
         {isReadOnly ? null : (
-          <p className="mt-2.5 text-xs text-slate-400">
-            Editable for {daysRemaining(state.session.sessionDate, TODAY)} more{' '}
-            {daysRemaining(state.session.sessionDate, TODAY) === 1 ? 'day' : 'days'}, until{' '}
-            {closesOn(state.session.sessionDate)}.
+          <p
+            className={cn(
+              'mt-2.5 text-xs',
+              // The last quarter of an hour is when a class still marking needs to hurry.
+              !OPEN_MARKING && minutesLeft <= 15 ? 'font-semibold text-amber-700' : 'text-slate-400',
+            )}
+          >
+            {OPEN_MARKING
+              ? OPEN_MARKING_MESSAGE
+              : `Marking closes at ${REGISTER_CLOSES_LABEL} today — ${formatMinutes(minutesLeft)} left.`}
           </p>
         )}
       </Card>
@@ -526,7 +552,8 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
         }}
         onConvert={async (id) => {
           const visitor = state.visitors.find((entry) => entry.visitor.id === id);
-          await repository.convertVisitorToStudent(id, classId);
+          const student = await repository.convertVisitorToStudent(id, classId);
+          void notifyClassWelcome(student.id);
           notify('success', `${visitor?.visitor.fullName ?? 'Visitor'} is now enrolled`);
           setTarget(null);
           await loadSession(state.session.id);

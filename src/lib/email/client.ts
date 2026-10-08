@@ -45,6 +45,24 @@ export function describeSendGap(result: InvitationSendResult): string | null {
 }
 
 /**
+ * Welcomes a newly enrolled former visitor into their class.
+ *
+ * Never throws, and is not awaited by the screens that call it. The enrolment is saved either way,
+ * and the Sunday job sends any welcome this call did not deliver.
+ */
+export async function notifyClassWelcome(studentId: string): Promise<void> {
+  try {
+    await fetch('/api/students/welcome', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId }),
+    });
+  } catch {
+    // Nothing to tell the teacher: the Sunday job is the fallback, not them.
+  }
+}
+
+/**
  * Tells the requester what was decided.
  *
  * Never throws. The decision is already saved by the time this runs, so a mail failure must not

@@ -220,6 +220,42 @@ export type Database = {
         };
         Relationships: [];
       };
+      live_attendance_pulse: {
+        Row: {
+          session_date: string;
+          changed_at: string;
+        };
+        Insert: {
+          session_date: string;
+          changed_at?: string;
+        };
+        Update: {
+          session_date?: string;
+          changed_at?: string;
+        };
+        Relationships: [];
+      };
+      marking_policy: {
+        Row: {
+          id: boolean;
+          is_open: boolean;
+          reason: string;
+          set_at: string;
+        };
+        Insert: {
+          id?: boolean;
+          is_open?: boolean;
+          reason: string;
+          set_at?: string;
+        };
+        Update: {
+          id?: boolean;
+          is_open?: boolean;
+          reason?: string;
+          set_at?: string;
+        };
+        Relationships: [];
+      };
       pass_requests: {
         Row: {
           id: string;
@@ -658,24 +694,51 @@ export type Database = {
         };
         Relationships: [];
       };
-      testing_clock: {
+      visitor_letters: {
         Row: {
-          id: boolean;
-          pretend_date: string;
-          reason: string;
-          set_at: string;
+          id: string;
+          visitor_id: string;
+          kind: 'welcome' | 'follow_up' | 'class_welcome';
+          sent_at: string;
         };
         Insert: {
-          id?: boolean;
-          pretend_date: string;
-          reason: string;
-          set_at?: string;
+          id?: string;
+          visitor_id: string;
+          kind: 'welcome' | 'follow_up' | 'class_welcome';
+          sent_at?: string;
         };
         Update: {
-          id?: boolean;
-          pretend_date?: string;
-          reason?: string;
-          set_at?: string;
+          id?: string;
+          visitor_id?: string;
+          kind?: 'welcome' | 'follow_up' | 'class_welcome';
+          sent_at?: string;
+        };
+        Relationships: [];
+      };
+      workforce_letters: {
+        Row: {
+          id: string;
+          profile_id: string;
+          kind: 'thursday_absence' | 'sunday_absence' | 'last_free_thursday';
+          session_date: string;
+          moment: 'first' | 'repeated' | null;
+          sent_at: string;
+        };
+        Insert: {
+          id?: string;
+          profile_id: string;
+          kind: 'thursday_absence' | 'sunday_absence' | 'last_free_thursday';
+          session_date: string;
+          moment?: 'first' | 'repeated' | null;
+          sent_at?: string;
+        };
+        Update: {
+          id?: string;
+          profile_id?: string;
+          kind?: 'thursday_absence' | 'sunday_absence' | 'last_free_thursday';
+          session_date?: string;
+          moment?: 'first' | 'repeated' | null;
+          sent_at?: string;
         };
         Relationships: [];
       };
@@ -769,6 +832,7 @@ export type Database = {
     };
     Views: Record<never, never>;
     Functions: {
+      church_now: { Args: never; Returns: string };
       current_profile_id: { Args: never; Returns: string };
       find_contact_matches: {
         Args: {
@@ -791,6 +855,19 @@ export type Database = {
         Returns: Array<{ student_id: string; full_name: string; class_name: string }>;
       };
       is_super_admin: { Args: never; Returns: boolean };
+      live_sunday_attendance: {
+        Args: { p_session_date: string };
+        Returns: Array<{
+          class_id: string;
+          class_name: string;
+          category_name: string;
+          category_order: number;
+          enrolled: number;
+          marked: number;
+          attended: number;
+          visitors: number;
+        }>;
+      };
       log_field_change: {
         Args: {
           p_table: string;

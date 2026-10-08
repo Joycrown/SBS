@@ -8,6 +8,14 @@
     {
       "path": "/api/cron/prep-links",
       "schedule": "0 8 * * 3"
+    },
+    {
+      "path": "/api/cron/visitor-letters",
+      "schedule": "0 16 * * 0"
+    },
+    {
+      "path": "/api/cron/workforce-letters",
+      "schedule": "0 19 * * 2,5"
     }
   ]
 }

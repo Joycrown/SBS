@@ -36,7 +36,7 @@ describe('groupNavItems', () => {
       visibleNavItems({ roles: ['super_admin', 'workforce'], hasClassAssignment: true }),
     );
 
-    expect(groups.map((g) => g.section)).toEqual(['administration', 'personal']);
+    expect(groups.map((g) => g.section)).toEqual(['school', 'administration', 'personal']);
   });
 
   it('groups an assigned worker into class and personal', () => {
@@ -44,7 +44,7 @@ describe('groupNavItems', () => {
       visibleNavItems({ roles: ['workforce'], hasClassAssignment: true }),
     );
 
-    expect(groups.map((g) => g.section)).toEqual(['class', 'personal']);
+    expect(groups.map((g) => g.section)).toEqual(['school', 'class', 'personal']);
   });
 
   it('omits a section with no visible items', () => {
@@ -52,7 +52,7 @@ describe('groupNavItems', () => {
       visibleNavItems({ roles: ['workforce'], hasClassAssignment: false }),
     );
 
-    expect(groups.map((g) => g.section)).toEqual(['personal']);
+    expect(groups.map((g) => g.section)).toEqual(['school', 'personal']);
   });
 
   it('loses no item while grouping', () => {
@@ -114,6 +114,14 @@ describe('visibleNavItems', () => {
 
     expect(hrefs).toContain('/me/attendance');
     expect(hrefs).toContain('/me/prep');
+  });
+
+  it('shows the live attendance page to every role', () => {
+    for (const roles of [['super_admin'], ['admin'], ['workforce']] as const) {
+      const hrefs = visibleNavItems({ roles, hasClassAssignment: false }).map((item) => item.href);
+
+      expect(hrefs).toContain('/live');
+    }
   });
 
   it('returns nothing for a profile with no roles', () => {

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { consecutiveAbsences, isSmsWeek, letterStage, type SundayRecord } from './absence';
+import {
+  consecutiveAbsences,
+  isSmsWeek,
+  letterStage,
+  workforceLetterMoment,
+  type SundayRecord,
+} from './absence';
 
 function records(...attendance: Array<'present' | 'late' | 'absent' | null>): SundayRecord[] {
   // Most recent first, as the caller supplies them.
@@ -65,5 +71,30 @@ describe('isSmsWeek', () => {
     expect(isSmsWeek(1)).toBe(true);
     expect(isSmsWeek(0)).toBe(false);
     expect(isSmsWeek(2)).toBe(false);
+  });
+});
+
+describe('workforceLetterMoment', () => {
+  const FRESH = Number.POSITIVE_INFINITY;
+
+  it('writes after a first miss, but not to someone written to within the month', () => {
+    expect(workforceLetterMoment(1, FRESH)).toBe('first');
+    expect(workforceLetterMoment(1, 2)).toBeNull();
+    expect(workforceLetterMoment(1, 4)).toBe('first');
+  });
+
+  it('gives the second week of a run room, and writes again on the third', () => {
+    expect(workforceLetterMoment(2, FRESH)).toBeNull();
+    expect(workforceLetterMoment(3, 2)).toBe('repeated');
+  });
+
+  it('holds a long absence to monthly letters', () => {
+    expect(workforceLetterMoment(4, 1)).toBeNull();
+    expect(workforceLetterMoment(6, 3)).toBeNull();
+    expect(workforceLetterMoment(7, 4)).toBe('repeated');
+  });
+
+  it('writes nothing to someone who was there', () => {
+    expect(workforceLetterMoment(0, FRESH)).toBeNull();
   });
 });

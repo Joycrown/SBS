@@ -58,7 +58,7 @@ describe('preheader', () => {
     const message = absenceLetter({ to: 'a@example.com', firstName: 'Adebayo', stage: 2 });
     const preview = message.html.split('opacity:0">')[1]?.split('<')[0] ?? '';
 
-    expect(preview).toBe('Two Sundays have passed now without you, and you have been on my mind.');
+    expect(preview).toBe('We have missed you these past two Sundays, and I wanted to check in.');
   });
 });
 
