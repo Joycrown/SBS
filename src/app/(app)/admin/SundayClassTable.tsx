@@ -267,8 +267,14 @@ function ClassRows({
 
       {isExpanded ? (
         <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={COLUMNS} className="bg-slate-50/70 px-5 py-4">
-            <NameDetails activity={activity} />
+          <TableCell colSpan={COLUMNS} className="bg-slate-50/70 p-0">
+            {/*
+              The cell spans the whole table, which is wider than a phone. Pinning the panel to the
+              visible width stops its content sitting in one corner of a very wide, empty cell.
+            */}
+            <div className="sticky left-0 w-[calc(100vw-2rem)] px-5 py-4 md:w-auto">
+              <NameDetails activity={activity} />
+            </div>
           </TableCell>
         </TableRow>
       ) : null}
