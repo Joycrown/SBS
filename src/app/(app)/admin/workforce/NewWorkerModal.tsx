@@ -38,6 +38,7 @@ const EMPTY = {
   isAlwaysRemote: false,
   classId: '',
   position: 'teacher' as ClassPosition,
+  isAdmin: false,
 };
 
 /**
@@ -113,6 +114,7 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
         // Position only means something with a class, so it is sent only alongside one.
         classId: draft.classId === '' ? null : draft.classId,
         position: draft.classId === '' ? null : draft.position,
+        isAdmin: draft.isAdmin,
       });
 
       // A clash is the person's own input to fix, so it stays inline beside the fields. The form
@@ -264,6 +266,15 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
             </Select>
           </Field>
         </div>
+
+        {/* A role beside the position rather than a third position: an admin may teach a class as
+            well, or have no class at all, and a dropdown would make them choose. */}
+        <Checkbox
+          label="Make an admin — can mark workforce attendance"
+          hint="Gives them the Workforce attendance screen for marking Thursday prep and Sunday teaching, alongside any class position. Nothing else — no students, classes or school year."
+          checked={draft.isAdmin}
+          onChange={(event) => setDraft({ ...draft, isAdmin: event.target.checked })}
+        />
 
         <Checkbox
           label="Always remote"

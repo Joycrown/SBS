@@ -282,18 +282,26 @@ export function WorkerDetailCard({
         </div>
         <Checkbox
           label="Make an admin — can mark workforce attendance"
-          hint="Gives them one screen, Attendance, for marking Thursday prep and Sunday teaching. Nothing else — no students, classes or school year."
+          hint="Gives them one screen, Workforce attendance, for marking Thursday prep and Sunday teaching. Nothing else — no students, classes or school year."
           checked={roles.includes('admin')}
           disabled={isSavingRole}
           onChange={(event) => {
+            /*
+             * Read now, not after the save. The box is controlled by `roles`, so React puts it back
+             * to its old state as soon as this handler returns; by the time the save resolves,
+             * `event.target.checked` reads the opposite of what was clicked, and the message said
+             * "can no longer mark" for someone who had just been made an admin.
+             */
+            const makeAdmin = event.target.checked;
             setSavingRole(true);
             void repository
-              .setAdminRole(profileId, event.target.checked)
+              .setAdminRole(profileId, makeAdmin)
               .then((next) => {
                 setRoles(next);
+                // From the roles the database returned, so the message says what is now true.
                 notify(
                   'success',
-                  event.target.checked
+                  next.includes('admin')
                     ? `${detail.profile.fullName} can now mark attendance`
                     : `${detail.profile.fullName} can no longer mark attendance`,
                 );

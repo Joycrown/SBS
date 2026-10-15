@@ -201,13 +201,15 @@ export function WorkforceScreen() {
                       type="checkbox"
                       aria-label={`Select ${row.profile.fullName}`}
                       checked={tickedIds.includes(row.profile.id)}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        // Read before the update runs: React may call it after resetting the box.
+                        const isTicked = event.target.checked;
                         setTickedIds((current) =>
-                          event.target.checked
+                          isTicked
                             ? [...current, row.profile.id]
                             : current.filter((id) => id !== row.profile.id),
-                        )
-                      }
+                        );
+                      }}
                       className="h-4 w-4 rounded border-slate-300 text-primary focus:ring-2 focus:ring-primary/40"
                     />
                   </label>
@@ -305,16 +307,17 @@ export function WorkforceScreen() {
 
           const gap = describeSendGap(sendResult);
           const password = surnamePassword(input.surname);
+          const added = `${input.fullName} added${input.isAdmin === true ? ' as an admin' : ''}.`;
 
           // They are on the workforce either way. The password is stated in the toast because it is
           // the one thing the administrator has to pass on verbally.
           notify(
             'success',
             activation.activated > 0 && password !== null
-              ? `${input.fullName} added. Their password is "${password}" — tell them to change it after signing in.`
+              ? `${added} Their password is "${password}" — tell them to change it after signing in.`
               : gap === null
-                ? `${input.fullName} added. Their invitation is on its way.`
-                : `${input.fullName} added. ${gap}`,
+                ? `${added} Their invitation is on its way.`
+                : `${added} ${gap}`,
           );
           await load();
           return null;

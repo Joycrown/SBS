@@ -442,7 +442,7 @@ export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]>
   ['position', 'Optional. teacher or secretary. Defaults to teacher when a class is named.'],
   [
     'admin',
-    'Optional. yes to make them an admin — they can mark workforce attendance on the Attendance screen, and nothing else. no or blank leaves them a worker.',
+    'Optional. yes to make them an admin — they can mark attendance on the Workforce attendance screen, and nothing else. no or blank leaves them a worker.',
   ],
 ];
 

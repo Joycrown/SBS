@@ -67,6 +67,18 @@ describe('routeRecipient', () => {
     expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, '   ')).toBeNull();
   });
 
+  it('delivers to the real recipient when staging is switched to deliver to everyone', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, NO_OVERRIDE, true)).toBe(
+      'grace.adeyemi@gmail.com',
+    );
+  });
+
+  it('lets the override win over delivering to everyone, so one inbox can still take it all', () => {
+    expect(routeRecipient('grace.adeyemi@gmail.com', STAGING_ENV, 'dev@example.org', true)).toBe(
+      'dev@example.org',
+    );
+  });
+
   it('never redirects in production, where mail must reach the person it names', () => {
     expect(routeRecipient('grace.adeyemi@gmail.com', PRODUCTION, 'dev@example.org')).toBe(
       'grace.adeyemi@gmail.com',
