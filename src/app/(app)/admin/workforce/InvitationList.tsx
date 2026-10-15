@@ -33,13 +33,17 @@ const TONE: Record<InvitationState, BadgeTone> = {
 export function InvitationList({
   rows,
   onResend,
+  onResendAll,
   onChangeEmail,
 }: {
   rows: readonly InvitationRow[];
   onResend: (row: InvitationRow) => Promise<void>;
+  /** Everyone outstanding at once, for after an import whose letters did not all go out. */
+  onResendAll: (rows: InvitationRow[]) => Promise<void>;
   onChangeEmail: (row: InvitationRow) => void;
 }) {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [isResendingAll, setResendingAll] = useState(false);
   const [showAll, setShowAll] = useState(false);
 
   const now = new Date();
@@ -63,6 +67,25 @@ export function InvitationList({
               ? 'None sent yet'
               : 'Everyone invited has signed in'
             : `${outstanding.length} not signed in yet${expired === 0 ? '' : ` · ${expired} expired`}`
+        }
+        action={
+          outstanding.length < 2 ? undefined : (
+            <Button
+              variant="secondary"
+              size="sm"
+              className="shrink-0"
+              isLoading={isResendingAll}
+              onClick={() => {
+                setResendingAll(true);
+                void onResendAll(outstanding.map((entry) => entry.row)).finally(() =>
+                  setResendingAll(false),
+                );
+              }}
+            >
+              <Send aria-hidden className="h-3.5 w-3.5" />
+              Resend to all {outstanding.length}
+            </Button>
+          )
         }
       />
 
