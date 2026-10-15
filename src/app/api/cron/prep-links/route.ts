@@ -6,7 +6,7 @@ import { formatDate } from '@/lib/domain/calendar';
 // today(), not the TODAY constant: that is evaluated once at module load, which goes stale in a
 // server process that outlives a single day.
 import { today } from '@/lib/domain/clock';
-import { sendEmail } from '@/lib/email/send';
+import { sendEmails } from '@/lib/email/send';
 import { prepLinkEmail, type PrepLinkReason } from '@/lib/email/transactional';
 
 /**
@@ -57,21 +57,23 @@ export async function GET(request: Request): Promise<Response> {
 
   const sessionDate = formatDate(session.session_date);
 
-  const outcomes = await Promise.all(
-    recipients.map(async (person) => {
-      const outcome = await sendEmail(
-        prepLinkEmail({
-          to: person.email,
-          fullName: person.fullName,
-          surname: person.surname,
-          sessionDate,
-          reason: person.reason,
-          allowance: year.freeThursdayAllowance,
-        }),
-      );
-      return { email: person.email, ...outcome };
-    }),
+  // One batch rather than one request each, so a busy Thursday stays inside Resend's rate limit.
+  const sent = await sendEmails(
+    recipients.map((person) =>
+      prepLinkEmail({
+        to: person.email,
+        fullName: person.fullName,
+        surname: person.surname,
+        sessionDate,
+        reason: person.reason,
+        allowance: year.freeThursdayAllowance,
+      }),
+    ),
   );
+  const outcomes = recipients.map((person, index) => ({
+    email: person.email,
+    ...(sent[index] ?? { status: 'failed' as const, reason: 'No outcome returned' }),
+  }));
 
   const failed = outcomes.filter((row) => row.status === 'failed');
   // Logged, not thrown: one bad address must not stop the rest of the workforce being told.
