@@ -81,6 +81,21 @@ export class SupabaseRepository implements Repository {
 
   createClass: Repository['createClass'] = (input) => admin.createClass(this.client, input);
 
+  updateClass: Repository['updateClass'] = (classId, input) =>
+    admin.updateClass(this.client, classId, input);
+
+  setClassArchived: Repository['setClassArchived'] = (classId, isArchived) =>
+    admin.setClassArchived(this.client, classId, isArchived);
+
+  listArchivedClasses: Repository['listArchivedClasses'] = () =>
+    admin.listArchivedClasses(this.client);
+
+  listClassYears: Repository['listClassYears'] = (classId) =>
+    admin.listClassYears(this.client, classId);
+
+  listClassStudents: Repository['listClassStudents'] = (classId) =>
+    admin.listClassStudents(this.client, classId);
+
   getRegisterGrid: Repository['getRegisterGrid'] = (classId, quarterId, today) =>
     admin.getRegisterGrid(this.client, classId, quarterId, today);
 
@@ -109,8 +124,8 @@ export class SupabaseRepository implements Repository {
 
   listCategories: Repository['listCategories'] = () => core.listCategories(this.client);
 
-  listClasses: Repository['listClasses'] = (yearId, categoryId) =>
-    core.listClasses(this.client, yearId, categoryId);
+  listClasses: Repository['listClasses'] = (yearId, categoryId, options) =>
+    core.listClasses(this.client, yearId, categoryId, options);
 
   getClass: Repository['getClass'] = (classId) => core.getClass(this.client, classId);
 
@@ -160,6 +175,9 @@ export class SupabaseRepository implements Repository {
   removeFromClass: Repository['removeFromClass'] = (studentId, classId, reason) =>
     students.removeFromClass(this.client, studentId, classId, reason);
 
+  moveStudent: Repository['moveStudent'] = (studentId, toClassId) =>
+    students.moveStudent(this.client, studentId, toClassId);
+
   findNameMatch: Repository['findNameMatch'] = (fullName, excludeStudentId) =>
     students.findNameMatch(this.client, fullName, excludeStudentId);
 
@@ -170,8 +188,8 @@ export class SupabaseRepository implements Repository {
 
   getStudent: Repository['getStudent'] = (studentId) => students.getStudent(this.client, studentId);
 
-  getStudentDetail: Repository['getStudentDetail'] = (studentId) =>
-    students.getStudentDetail(this.client, studentId);
+  getStudentDetail: Repository['getStudentDetail'] = (studentId, schoolYearId) =>
+    students.getStudentDetail(this.client, studentId, schoolYearId);
 
   listStudentSessions: Repository['listStudentSessions'] = (studentId, today) =>
     students.listStudentSessions(this.client, studentId, today);

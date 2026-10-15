@@ -95,9 +95,12 @@ export interface QuarterClassSummary {
 
 export interface StudentDetail {
   student: Student;
+  /** Their current class's category, or their most recent one when they are not enrolled now. */
   category: Category | null;
   currentClass: Class | null;
   enrollments: Array<{ enrollment: Enrollment; className: string }>;
+  /** The year `quarterTotals` covers: the one asked for, else their current or most recent year. */
+  schoolYearId: Uuid | null;
   quarterTotals: Array<{ quarter: Quarter; totals: StudentScoreTotals }>;
   originVisitor: Visitor | null;
 }
@@ -149,6 +152,8 @@ export interface ClassSessionSummary {
 export interface StudentSessionEntry {
   session: ClassSession;
   className: string;
+  /** The year the Sunday belongs to, so the profile can show one year at a time. */
+  schoolYearId: Uuid;
   entry: RegisterEntry | null;
 }
 
@@ -207,6 +212,12 @@ export interface WorkerDetail {
    */
   sundaysHeld: number;
   assignmentHistory: Array<{ assignment: ClassAssignment; className: string; yearLabel: string }>;
+  /**
+   * Their most recent invitation, or null when none was ever issued — a Super Admin seeded by
+   * script has none. Marked claimed on their first sign-in, so an unclaimed one means they have
+   * never got in.
+   */
+  invitation: Invitation | null;
 }
 
 export interface CreateWorkerInput {
@@ -227,6 +238,8 @@ export interface CreateWorkerInput {
   classId?: Uuid | null;
   /** Ignored without a class. Defaults to teacher when a class is given. */
   position?: ClassPosition | null;
+  /** Grants the admin role on creation, so they can mark workforce attendance. Defaults to no. */
+  isAdmin?: boolean;
 }
 
 export interface WorkerImportOutcome {
@@ -572,6 +585,40 @@ export interface CreateClassInput {
   capacity?: number;
 }
 
+/** The two things about a class the Super Admin may change. Omitted fields are left as they are. */
+export interface UpdateClassInput {
+  name?: string;
+  capacity?: number;
+}
+
+/** One year in a class's life, for moving between the years it ran. */
+export interface ClassYearLink {
+  classId: Uuid;
+  /** As it was named that year: a rename applies from the year it was made. */
+  className: string;
+  schoolYear: SchoolYear;
+  isArchived: boolean;
+}
+
+/** A class archived and not run since, with the year it stopped in. */
+export interface ArchivedClassRow {
+  class: Class;
+  category: Category;
+  schoolYear: SchoolYear;
+}
+
+/** One enrolment in a class, past or present, for reading back the year it ran. */
+export interface ClassStudentRow {
+  student: Student;
+  enrollment: Enrollment;
+}
+
+export interface ActivatedYear {
+  year: SchoolYear;
+  /** Classes copied from the outgoing year. Archived ones are not among them. */
+  carriedClasses: number;
+}
+
 export interface CommitReshuffleInput {
   schoolYearId: Uuid;
   categoryId: Uuid;
@@ -625,8 +672,15 @@ export interface Repository {
   ): Promise<{ movedQuarters: number; sundaysRebuilt: number; recordsDiscarded: number }>;
   /** Renames the year. The label is a display name, so it carries no other consequence. */
   renameSchoolYear(schoolYearId: Uuid, label: string): Promise<SchoolYear>;
-  /** Closes the active year and activates the draft, ending every open enrolment. */
-  activateSchoolYear(schoolYearId: Uuid): Promise<SchoolYear>;
+  /**
+   * Closes the active year and activates the draft, ending every open enrolment and carrying every
+   * class that is not archived into the new year. Workforce are not carried.
+   */
+  activateSchoolYear(schoolYearId: Uuid): Promise<ActivatedYear>;
+  /**
+   * Students to deal into this year's classes in one category: those enrolled in them now, and those
+   * who finished last year in the category and have not been placed since.
+   */
   listReshuffleCandidates(categoryId: Uuid, schoolYearId: Uuid): Promise<ReshuffleCandidateRow[]>;
   /** Ends each student's current enrolment and opens the one the plan assigns them. */
   commitReshuffle(input: CommitReshuffleInput): Promise<{ moved: number }>;
@@ -635,7 +689,26 @@ export interface Repository {
    * calendar so its register works from the first week.
    */
   createClass(input: CreateClassInput): Promise<Class>;
+  /** Renames a class or changes its capacity. This year's classes only: past years are a record. */
+  updateClass(classId: Uuid, input: UpdateClassInput): Promise<Class>;
+  /**
+   * Archives a class, or brings one back. Archiving is refused while students are enrolled.
+   *
+   * Unarchiving a class archived in an earlier year opens it again in the active year, linked to the
+   * old one. Returns the class as it now stands in the active year.
+   */
+  setClassArchived(classId: Uuid, isArchived: boolean): Promise<Class>;
+  /** Classes archived and not run since, from any year, so they can be found and brought back. */
+  listArchivedClasses(): Promise<ArchivedClassRow[]>;
+  /** Every year a class ran, oldest first, followed through the carry-over link. */
+  listClassYears(classId: Uuid): Promise<ClassYearLink[]>;
+  /** Everyone ever enrolled in a class, including those who have since left it. */
+  listClassStudents(classId: Uuid): Promise<ClassStudentRow[]>;
 
+  /**
+   * Students down, Sundays across, for one class and quarter. Lists everyone enrolled at any point
+   * in the quarter, so a past quarter still shows who was there.
+   */
   getRegisterGrid(classId: Uuid, quarterId: Uuid, today: DateOnly): Promise<RegisterGrid>;
   listScoreRankings(scope: { classId?: Uuid; categoryId?: Uuid }, quarterId?: Uuid): Promise<ScoreRanking[]>;
   listOfferingSummary(schoolYearId: Uuid, quarterId?: Uuid): Promise<OfferingSummaryRow[]>;
@@ -656,7 +729,12 @@ export interface Repository {
   getCurrentQuarter(schoolYearId: Uuid, on: DateOnly): Promise<Quarter | null>;
 
   listCategories(): Promise<Category[]>;
-  listClasses(schoolYearId: Uuid, categoryId?: Uuid): Promise<ClassWithContext[]>;
+  /** A year's classes. Archived ones are left out unless asked for. */
+  listClasses(
+    schoolYearId: Uuid,
+    categoryId?: Uuid,
+    options?: { includeArchived?: boolean },
+  ): Promise<ClassWithContext[]>;
   getClass(classId: Uuid): Promise<ClassWithContext | null>;
 
   listQuarterSessions(classId: Uuid, quarterId: Uuid): Promise<ClassSession[]>;
@@ -684,6 +762,11 @@ export interface Repository {
   ): Promise<QuarterClassSummary>;
   listRosterChanges(classId: Uuid): Promise<RosterChange[]>;
   removeFromClass(studentId: Uuid, classId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
+  /**
+   * Moves a student from their class into another this year. The class they leave keeps their
+   * marks; how a class is emptied before it can be archived.
+   */
+  moveStudent(studentId: Uuid, toClassId: Uuid): Promise<Enrollment>;
 
   /**
    * Students and visitors already holding either contact detail, so a duplicate can be questioned
@@ -705,7 +788,8 @@ export interface Repository {
   }): Promise<ContactMatch[]>;
   listStudents(query: StudentQuery): Promise<Paginated<Student>>;
   getStudent(studentId: Uuid): Promise<Student | null>;
-  getStudentDetail(studentId: Uuid): Promise<StudentDetail | null>;
+  /** `schoolYearId` chooses the year the quarter totals cover; omitted, their current or latest. */
+  getStudentDetail(studentId: Uuid, schoolYearId?: Uuid): Promise<StudentDetail | null>;
   listStudentSessions(studentId: Uuid, today: DateOnly): Promise<StudentSessionEntry[]>;
   createStudent(input: CreateStudentInput, classId: Uuid): Promise<Student>;
   updateStudent(studentId: Uuid, input: UpdateStudentInput): Promise<Student>;

@@ -62,7 +62,25 @@ Auto-generated weekly for every class. No weeks without SBS.
 - Students are shuffled within their own category, balanced on gender and prior attendance.
 - Repeat placement in the same class is allowed.
 - Runs as preview → confirm → commit; prior year assignments are preserved as history.
-- Workforce is also reshuffled annually; algorithm not yet defined.
+- Students are dealt into the classes the year carried over, by name, before any new class is made.
+- Teachers and secretaries are not carried or reshuffled: they are assigned fresh each year.
+
+## Classes across years
+
+Agreed 2026-10-08.
+
+- A class lasts until it is archived. Activating a year carries every class that is not archived
+  into it, with the same name and capacity, linked to the class it came from.
+- Each year is still its own class row, so a past year stays exactly as recorded. A rename or new
+  capacity applies from the current year on; past years keep the name the class had then.
+- Archiving is the Super Admin's, and so is unarchiving. An archived class keeps its records, is not
+  carried forward, and takes nobody new: no enrolment, no assignment.
+- A class cannot be archived while students are enrolled. They are moved first, one at a time from
+  the roster, or by a reshuffle.
+- Workforce still assigned when a class is archived see their class screens greyed out until they
+  are reassigned or it is unarchived. The database grants them nothing in it.
+- Only the Super Admin sees past years: a year picker on each class and each student profile.
+  Workforce see only the active year of their own class.
 
 ## Visitors
 
@@ -137,6 +155,8 @@ bypass it. Migration `0003_row_level_security.sql` holds the policies.
 | Rule | Enforcement |
 | --- | --- |
 | Workforce read and write only their own class | `my_class_ids()` resolves the assignment for the active year |
+| An archived class grants its workforce nothing | `my_class_ids()` leaves archived classes out (`0025`) |
+| Nobody joins an archived class; nobody archives an occupied one | `before` triggers on `enrollments`, `class_assignments` and `classes` (`0025`) |
 | Register writes only on the Sunday, until 10:15am | `session_is_open(session_date)` in the policy predicate |
 | Super Admin edits any Sunday at any time | `is_super_admin()` short-circuits every policy |
 | A worker sees only their own prep and Sunday records | `profile_id = current_profile_id()` |

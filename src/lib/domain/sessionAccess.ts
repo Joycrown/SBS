@@ -7,7 +7,7 @@ export type SessionAccess = 'editable' | 'closed' | 'future';
 /**
  * When the class workforce stops being able to mark a Sunday, as `HH:MM` on the church's clock.
  *
- * The database closes at the same minute (`session_is_open`, 0019_open_marking.sql). Change both
+ * The database closes at the same minute (`session_is_open`, 0023_open_marking.sql). Change both
  * together: a screen open longer than the database would offer marks it then refuses.
  */
 export const REGISTER_CLOSES_AT = '10:15';

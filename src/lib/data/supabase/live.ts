@@ -6,7 +6,7 @@ import { embedded, RepositoryError, type Client } from '@/lib/supabase/typed';
  * The live page's counts, through `live_sunday_attendance`.
  *
  * A function rather than a query: RLS limits a teacher to their own class's register, and this page
- * is meant to show them the whole school. The function returns numbers only (0017_live_attendance).
+ * is meant to show them the whole school. The function returns numbers only (0021_live_attendance).
  */
 export async function getLiveAttendance(client: Client, on: DateOnly): Promise<LiveClassCount[]> {
   const { data, error } = await client.rpc('live_sunday_attendance', { p_session_date: on });

@@ -5,7 +5,7 @@ export const metadata = { title: 'Classes' };
 
 export default function AdminClassesPage() {
   return (
-    <AppShell title="Classes" subtitle="Categories and classes for the active year">
+    <AppShell title="Classes" subtitle="This year's classes, and every year before it">
       <ClassesScreen />
     </AppShell>
   );

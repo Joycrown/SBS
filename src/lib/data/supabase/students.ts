@@ -113,6 +113,7 @@ export async function getStudent(client: Client, studentId: Uuid): Promise<Stude
 export async function getStudentDetail(
   client: Client,
   studentId: Uuid,
+  schoolYearId?: Uuid,
 ): Promise<StudentDetail | null> {
   const student = unwrapMaybe(
     await client.from('students').select('*').eq('id', studentId).maybeSingle(),
@@ -131,8 +132,11 @@ export async function getStudentDetail(
 
   const open = enrolments.find((row) => row.ended_on === null);
   const currentClassRow = open === undefined ? null : embedded<Row<'classes'>>(open.classes);
+  // Newest first, so between years — last year closed, this year not yet placed — the student still
+  // shows the category and the year they were last in rather than nothing.
+  const latest = open ?? enrolments[0];
 
-  const yearId = open?.school_year_id ?? null;
+  const yearId = schoolYearId ?? latest?.school_year_id ?? null;
   const quarters =
     yearId === null
       ? []
@@ -163,11 +167,11 @@ export async function getStudentDetail(
   return {
     student: toStudent(student),
     category:
-      open === undefined
+      latest === undefined
         ? null
         : toCategory(
             embedded<Row<'categories'>>(
-              embedded<{ categories: Row<'categories'> }>(open.classes).categories,
+              embedded<{ categories: Row<'categories'> }>(latest.classes).categories,
             ),
           ),
     currentClass: currentClassRow === null ? null : toClass(currentClassRow),
@@ -175,6 +179,7 @@ export async function getStudentDetail(
       enrollment: toEnrollment(embedded<Row<'enrollments'>>(row)),
       className: embedded<Row<'classes'>>(row.classes).name,
     })),
+    schoolYearId: yearId,
     quarterTotals,
     originVisitor: originVisitor === null ? null : toVisitor(originVisitor),
   };
@@ -193,7 +198,10 @@ export async function listStudentSessions(
   if (classIds.length === 0) return [];
 
   const [sessions, entries] = await Promise.all([
-    client.from('class_sessions').select('*, classes!inner(name)').in('class_id', classIds),
+    client
+      .from('class_sessions')
+      .select('*, classes!inner(name, school_year_id)')
+      .in('class_id', classIds),
     client.from('register_entries').select('*').eq('student_id', studentId),
   ]);
 
@@ -203,6 +211,7 @@ export async function listStudentSessions(
     .map((row) => ({
       session: toClassSession(row),
       className: embedded<{ name: string }>(row.classes).name,
+      schoolYearId: embedded<{ school_year_id: Uuid }>(row.classes).school_year_id,
       entry:
         entryRows.filter((entry) => entry.class_session_id === row.id).map(toRegisterEntry)[0] ??
         null,
@@ -498,6 +507,79 @@ export async function removeFromClass(
   if (open === null) throw new Error('That student is not currently in this class.');
 
   return endEnrollment(client, open.id, reason);
+}
+
+/**
+ * Moves a student from their class into another one in the same year.
+ *
+ * Their enrolment in the class they leave is ended rather than changed, so that class keeps every
+ * Sunday they were marked in, and the new one starts from today. Recorded as `moved_class`, or as
+ * `moved_category` when the new class is in another category.
+ *
+ * Two writes, because the one-open-enrolment index needs the old one closed before the new one
+ * opens. If opening fails, the old one is reopened, so a failed move leaves the student where they
+ * were rather than in no class at all.
+ */
+export async function moveStudent(
+  client: Client,
+  studentId: Uuid,
+  toClassId: Uuid,
+): Promise<Enrollment> {
+  const [openResult, targetResult] = await Promise.all([
+    client
+      .from('enrollments')
+      .select('*, classes!inner(category_id)')
+      .eq('student_id', studentId)
+      .is('ended_on', null)
+      .maybeSingle(),
+    client
+      .from('classes')
+      .select('id, name, category_id, school_year_id, is_archived')
+      .eq('id', toClassId)
+      .maybeSingle(),
+  ]);
+
+  const open = unwrapMaybe(openResult, 'Loading the enrolment');
+  const target = unwrapMaybe(targetResult, 'Loading the class');
+
+  if (open === null) throw new Error('That student is not in a class right now.');
+  if (target === null) throw new Error('That class could not be found.');
+  if (open.class_id === toClassId) throw new Error(`They are already in ${target.name}.`);
+  if (target.is_archived) {
+    throw new Error(`${target.name} is archived, so nobody can be moved into it.`);
+  }
+  if (target.school_year_id !== open.school_year_id) {
+    throw new Error('A student can only be moved into a class in the same school year.');
+  }
+
+  const fromCategory = embedded<{ category_id: Uuid }>(open.classes).category_id;
+  const reason: EnrollmentEndReason =
+    fromCategory === target.category_id ? 'moved_class' : 'moved_category';
+
+  await endEnrollment(client, open.id, reason);
+
+  try {
+    const row = unwrap(
+      await client
+        .from('enrollments')
+        .insert({
+          student_id: studentId,
+          class_id: toClassId,
+          school_year_id: open.school_year_id,
+          started_on: today(),
+        })
+        .select('*')
+        .single(),
+      'Enrolling them in the new class',
+    );
+    return toEnrollment(row);
+  } catch (error) {
+    await client
+      .from('enrollments')
+      .update({ ended_on: null, end_reason: null })
+      .eq('id', open.id);
+    throw error;
+  }
 }
 
 export async function getStudentTotals(

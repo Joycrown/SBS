@@ -15,6 +15,11 @@ export interface SessionState {
   hasClassAssignment: boolean;
   classId: Uuid | null;
   className: string | null;
+  /**
+   * Their class has been archived while they were still assigned to it. The class screens show it
+   * greyed out until they are reassigned, and the database grants them nothing in it.
+   */
+  isClassArchived: boolean;
   schoolYearId: Uuid | null;
   schoolYearLabel: string;
   quarterId: Uuid | null;
@@ -60,6 +65,7 @@ function loadSession(): Promise<SessionState | null> {
       hasClassAssignment: user.assignment !== null,
       classId: user.assignment?.classId ?? null,
       className: assignedClass?.class.name ?? null,
+      isClassArchived: assignedClass?.class.isArchived ?? false,
       schoolYearId: year?.id ?? null,
       schoolYearLabel: year?.label ?? 'No active year',
       quarterId: quarter?.id ?? null,

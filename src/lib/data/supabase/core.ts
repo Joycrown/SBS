@@ -84,7 +84,7 @@ export async function getSessionUser(client: Client): Promise<SessionUser | null
  * screen could start its own queries, and it was paid again on every navigation.
  *
  * Falls back to the separate queries when the RPC is missing, so a deployment that has not run
- * migration 0014 yet still works rather than showing everyone an empty account.
+ * migration 0017 yet still works rather than showing everyone an empty account.
  */
 export async function getSessionBootstrap(
   client: Client,
@@ -240,14 +240,17 @@ export async function listClasses(
   client: Client,
   schoolYearId: Uuid,
   categoryId?: Uuid,
+  options: { includeArchived?: boolean } = {},
 ): Promise<ClassWithContext[]> {
   let query = client
     .from('classes')
     .select('*, categories!inner(*)')
     .eq('school_year_id', schoolYearId)
-    .eq('is_archived', false)
     .order('name');
 
+  // Every pick list and count wants the classes that are running. The Classes screen asks for the
+  // archived ones too, to show them and offer them back.
+  if (options.includeArchived !== true) query = query.eq('is_archived', false);
   if (categoryId !== undefined) query = query.eq('category_id', categoryId);
 
   const rows = unwrap(await query, 'Loading classes');

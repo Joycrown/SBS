@@ -9,7 +9,6 @@ import { endSession } from '@/lib/auth/session';
 import type { AppRole } from '@/lib/data/types';
 import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain/navigation';
 import { OfflineBanner } from './OfflineBanner';
-import { OpenMarkingBanner } from './OpenMarkingBanner';
 import { Sidebar } from './Sidebar';
 import { usePendingPassRequests } from './usePendingPassRequests';
 import { useSession } from './SessionProvider';
@@ -183,7 +182,6 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
   if (isBare) {
     return (
       <div className="flex min-h-dvh flex-col">
-        <OpenMarkingBanner />
         <OfflineBanner />
         <main className="flex flex-1 flex-col">{isPermitted ? children : null}</main>
       </div>
@@ -205,7 +203,6 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <OpenMarkingBanner />
         <OfflineBanner />
         <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 backdrop-blur">
           <div className="flex items-center gap-3 px-4 py-3">
