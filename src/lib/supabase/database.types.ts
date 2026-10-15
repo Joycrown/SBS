@@ -136,6 +136,7 @@ export type Database = {
           capacity: number;
           is_archived: boolean;
           created_at: string;
+          carried_from_class_id: string | null;
         };
         Insert: {
           id?: string;
@@ -145,6 +146,7 @@ export type Database = {
           capacity?: number;
           is_archived?: boolean;
           created_at?: string;
+          carried_from_class_id?: string | null;
         };
         Update: {
           id?: string;
@@ -154,6 +156,7 @@ export type Database = {
           capacity?: number;
           is_archived?: boolean;
           created_at?: string;
+          carried_from_class_id?: string | null;
         };
         Relationships: [];
       };
@@ -165,7 +168,7 @@ export type Database = {
           school_year_id: string;
           started_on: string;
           ended_on: string | null;
-          end_reason: 'year_ended' | 'moved_category' | 'left_school' | 'removed' | null;
+          end_reason: 'year_ended' | 'moved_category' | 'moved_class' | 'left_school' | 'removed' | null;
           created_at: string;
         };
         Insert: {
@@ -175,7 +178,7 @@ export type Database = {
           school_year_id: string;
           started_on?: string;
           ended_on?: string | null;
-          end_reason?: 'year_ended' | 'moved_category' | 'left_school' | 'removed' | null;
+          end_reason?: 'year_ended' | 'moved_category' | 'moved_class' | 'left_school' | 'removed' | null;
           created_at?: string;
         };
         Update: {
@@ -185,7 +188,7 @@ export type Database = {
           school_year_id?: string;
           started_on?: string;
           ended_on?: string | null;
-          end_reason?: 'year_ended' | 'moved_category' | 'left_school' | 'removed' | null;
+          end_reason?: 'year_ended' | 'moved_category' | 'moved_class' | 'left_school' | 'removed' | null;
           created_at?: string;
         };
         Relationships: [];
@@ -892,7 +895,7 @@ export type Database = {
       audit_action: 'insert' | 'update' | 'delete';
       category_code: 'adults' | 'youths' | 'teenagers' | 'children';
       class_position: 'teacher' | 'secretary';
-      enrollment_end_reason: 'year_ended' | 'moved_category' | 'left_school' | 'removed';
+      enrollment_end_reason: 'year_ended' | 'moved_category' | 'moved_class' | 'left_school' | 'removed';
       gender: 'male' | 'female';
       invitation_status: 'pending' | 'claimed' | 'expired' | 'revoked';
       pass_request_status: 'requested' | 'granted' | 'consumed' | 'expired';

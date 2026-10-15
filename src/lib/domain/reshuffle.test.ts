@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Gender } from '@/lib/data/types';
 import {
   countRepeatPlacements,
+  nameClasses,
   planReshuffle,
   planTotals,
   type ShuffleCandidate,
@@ -133,6 +134,32 @@ describe('planReshuffle', () => {
     ]);
   });
 
+  it('deals into the classes the year already has, by name', () => {
+    const plan = planReshuffle(candidates(20), {
+      ...OPTIONS,
+      classCount: 3,
+      classNames: ['Adults A', 'Youth P', 'Adults Q'],
+    });
+
+    expect(plan.classes.map((c) => c.name)).toEqual(['Adults A', 'Youth P', 'Adults Q']);
+  });
+
+  it('names extra classes with letters nobody in the category uses', () => {
+    const plan = planReshuffle(candidates(20), {
+      ...OPTIONS,
+      classCount: 4,
+      classNames: ['Adults A', 'Adults C'],
+      takenNames: ['Adults B'],
+    });
+
+    expect(plan.classes.map((c) => c.name)).toEqual([
+      'Adults A',
+      'Adults C',
+      'Adults D',
+      'Adults E',
+    ]);
+  });
+
   it('handles an empty intake', () => {
     const plan = planReshuffle([], OPTIONS);
 
@@ -145,6 +172,24 @@ describe('planReshuffle', () => {
 
     expect(plan.classes).toEqual([]);
     expect(plan.unplaced).toHaveLength(10);
+  });
+});
+
+describe('nameClasses', () => {
+  it('uses only as many existing names as classes requested', () => {
+    expect(nameClasses(1, 'Adults', ['Adults A', 'Adults B'])).toEqual(['Adults A']);
+  });
+
+  it('treats taken names case-insensitively', () => {
+    expect(nameClasses(1, 'Adults', [], ['adults a'])).toEqual(['Adults B']);
+  });
+
+  it('runs on past Z without colliding', () => {
+    const names = nameClasses(28, 'Adults');
+
+    expect(names[25]).toBe('Adults Z');
+    expect(names[26]).toBe('Adults AA');
+    expect(new Set(names).size).toBe(28);
   });
 });
 

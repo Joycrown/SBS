@@ -18,7 +18,7 @@ import {
 } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import { notifyClassWelcome } from '@/lib/email/client';
-import { loadFailureMessage } from '@/lib/utils/errorMessage';
+import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { ClassWithContext, VisitorRecord } from '@/lib/data/repository';
 import type { EnrollmentEndReason, Student, Uuid } from '@/lib/data/types';
 import { cn } from '@/lib/utils/cn';
@@ -60,6 +60,7 @@ export function RosterScreen({
   const [tab, setTab] = useState<Tab>('students');
   const [selectedId, setSelectedId] = useState<Uuid | null>(null);
   const [removing, setRemoving] = useState<Student | null>(null);
+  const [moving, setMoving] = useState<Student | null>(null);
   const [isAdding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
@@ -180,7 +181,12 @@ export function RosterScreen({
                 await load();
               }}
               onRemove={() => setRemoving(selected)}
-              {...(canEditRegister ? { fullProfileHref: `/admin/students/${selected.id}` } : {})}
+              {...(canEditRegister
+                ? {
+                    fullProfileHref: `/admin/students/${selected.id}`,
+                    onMove: () => setMoving(selected),
+                  }
+                : {})}
             />
           )}
 
@@ -343,6 +349,21 @@ export function RosterScreen({
         }}
       />
 
+      {canEditRegister ? (
+        <MoveStudentModal
+          student={moving}
+          from={state.context}
+          onClose={() => setMoving(null)}
+          onConfirm={async (student, target) => {
+            await repository.moveStudent(student.id, target.class.id);
+            notify('success', `${student.fullName} moved to ${target.class.name}`);
+            setMoving(null);
+            setSelectedId(null);
+            await load();
+          }}
+        />
+      ) : null}
+
       <NewStudentModal
         isOpen={isAdding}
         categoryCode={state.context.category.code}
@@ -357,6 +378,132 @@ export function RosterScreen({
         }}
       />
     </div>
+  );
+}
+
+/**
+ * Moves one student into another class this year, Super Admin only.
+ *
+ * Offers every running class in the year, the student's own category first, since that is nearly
+ * always where they belong; another category is there for someone who has aged into it.
+ */
+function MoveStudentModal({
+  student,
+  from,
+  onClose,
+  onConfirm,
+}: {
+  student: Student | null;
+  from: ClassWithContext;
+  onClose: () => void;
+  onConfirm: (student: Student, target: ClassWithContext) => Promise<void>;
+}) {
+  const repository = useMemo(() => getRepository(), []);
+  const [classes, setClasses] = useState<ClassWithContext[] | null>(null);
+  const [targetId, setTargetId] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setSaving] = useState(false);
+
+  const isOpen = student !== null;
+  const yearId = from.class.schoolYearId;
+  const fromId = from.class.id;
+  const categoryId = from.category.id;
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    setError(null);
+    setTargetId('');
+    void repository
+      .listClasses(yearId)
+      .then((rows) => {
+        const others = rows.filter((entry) => entry.class.id !== fromId);
+        // Own category first, then the rest in category order, as the select groups them.
+        others.sort(
+          (a, b) =>
+            Number(b.category.id === categoryId) - Number(a.category.id === categoryId) ||
+            a.category.displayOrder - b.category.displayOrder ||
+            a.class.name.localeCompare(b.class.name),
+        );
+        setClasses(others);
+        setTargetId(others[0]?.class.id ?? '');
+      })
+      .catch((failure: unknown) => setError(loadFailureMessage(failure, 'the classes')));
+  }, [isOpen, repository, yearId, fromId, categoryId]);
+
+  const groups = (classes ?? []).reduce<Array<{ name: string; rows: ClassWithContext[] }>>(
+    (result, entry) => {
+      const last = result[result.length - 1];
+      if (last !== undefined && last.name === entry.category.name) last.rows.push(entry);
+      else result.push({ name: entry.category.name, rows: [entry] });
+      return result;
+    },
+    [],
+  );
+  const target = classes?.find((entry) => entry.class.id === targetId) ?? null;
+
+  return (
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={student === null ? 'Move student' : `Move ${student.fullName}`}
+      description="Their Sundays in this class stay here. The new class starts from today."
+      footer={
+        <>
+          <Button variant="outline" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            isLoading={isSaving}
+            disabled={target === null}
+            onClick={() => {
+              if (student === null || target === null) return;
+              setSaving(true);
+              setError(null);
+              void onConfirm(student, target)
+                .catch((failure: unknown) =>
+                  setError(saveFailureMessage(failure, 'move the student')),
+                )
+                .finally(() => setSaving(false));
+            }}
+          >
+            Move
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {error === null ? null : <p className="text-sm text-danger">{error}</p>}
+
+        {classes === null ? (
+          <Skeleton className="h-11 w-full" />
+        ) : classes.length === 0 ? (
+          <p className="text-sm text-slate-600">There is no other class this year to move them to.</p>
+        ) : (
+          <Field label="Move to" required>
+            <Select value={targetId} onChange={(event) => setTargetId(event.target.value)}>
+              {groups.map((group) => (
+                <optgroup key={group.name} label={group.name}>
+                  {group.rows.map((entry) => (
+                    <option key={entry.class.id} value={entry.class.id}>
+                      {entry.class.name} · {entry.enrolledCount} of {entry.class.capacity}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </Select>
+          </Field>
+        )}
+
+        {target !== null && target.category.id !== categoryId ? (
+          <p className="rounded-xl bg-warning-subtle px-3 py-2 text-xs text-amber-800">
+            {target.class.name} is in {target.category.name}, not {from.category.name}. Their
+            history will show they moved category.
+          </p>
+        ) : null}
+      </div>
+    </Modal>
   );
 }
 

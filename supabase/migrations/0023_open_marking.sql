@@ -1,6 +1,6 @@
 -- Open marking for testing environments, in place of the testing clock.
 --
--- The testing clock (0012, 0018) made the database pretend it was another date and time, paired
+-- The testing clock (0014, 0022) made the database pretend it was another date and time, paired
 -- with NEXT_PUBLIC_TODAY_OVERRIDE in the app. Both are gone. Testing now leaves the clock alone and
 -- lifts the rule instead: on a database where open marking is switched on, the class workforce may
 -- mark any Sunday — past, present or future — at any time. Production never has it switched on, so
@@ -39,7 +39,7 @@ create policy marking_policy_read on marking_policy
 -- The clock, without pretending
 -- ---------------------------------------------------------------------------
 
--- Now in Lagos, and nothing else. Redefined before the testing clock is dropped, since 0018's
+-- Now in Lagos, and nothing else. Redefined before the testing clock is dropped, since 0022's
 -- version reads from it.
 create or replace function church_now()
 returns timestamp

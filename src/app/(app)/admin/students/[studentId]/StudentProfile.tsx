@@ -18,6 +18,7 @@ import {
   CardHeader,
   EmptyState,
   Modal,
+  Select,
   Skeleton,
   Table,
   TableBody,
@@ -29,7 +30,7 @@ import {
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { StudentDetail, StudentSessionEntry } from '@/lib/data/repository';
-import type { CategoryCode, Uuid } from '@/lib/data/types';
+import type { CategoryCode, SchoolYear, Uuid } from '@/lib/data/types';
 import { MAX_SESSION_SCORE, sessionScore } from '@/lib/domain/scoring';
 import { formatDate } from '@/lib/domain/calendar';
 import { ATTENDANCE_LABEL, END_REASON_LABEL } from '@/lib/domain/labels';
@@ -73,24 +74,30 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
   const [recordCount, setRecordCount] = useState<number | null>(null);
   const [pendingAction, setPendingAction] = useState<'archive' | 'delete' | null>(null);
   const [isWorking, setWorking] = useState(false);
+  // The year being read. Null until chosen, which means their current year, or their latest.
+  const [yearId, setYearId] = useState<Uuid | null>(null);
+  const [years, setYears] = useState<SchoolYear[]>([]);
+  const [showAllSundays, setShowAllSundays] = useState(false);
   const now = useChurchNow();
 
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [result, history, records] = await Promise.all([
-        repository.getStudentDetail(studentId),
+      const [result, history, records, yearRows] = await Promise.all([
+        repository.getStudentDetail(studentId, yearId ?? undefined),
         repository.listStudentSessions(studentId, TODAY),
         repository.countStudentRecords(studentId),
+        repository.listSchoolYears(),
       ]);
       if (result === null) throw new Error('Student not found');
       setDetail(result);
       setSessions(history);
       setRecordCount(records);
+      setYears(yearRows);
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'the student'));
     }
-  }, [repository, studentId]);
+  }, [repository, studentId, yearId]);
 
   useEffect(() => {
     void load();
@@ -160,6 +167,18 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
   const minor = isMinorCategory(detail.category?.code);
   // Named once in the header, so each register row only repeats it when the class differs.
   const currentClassName = detail.currentClass?.name ?? null;
+
+  // The years they were enrolled in, newest first, for the picker. `years` is already in that order.
+  const enrolledYearIds = new Set(detail.enrollments.map((row) => row.enrollment.schoolYearId));
+  const studentYears = years.filter((year) => enrolledYearIds.has(year.id));
+  const yearLabelById = new Map(years.map((year) => [year.id, year.label]));
+  const shownYear = years.find((year) => year.id === detail.schoolYearId) ?? null;
+  const yearLabel = shownYear?.label ?? 'this year';
+  const yearClasses = detail.enrollments.filter(
+    (row) => row.enrollment.schoolYearId === detail.schoolYearId,
+  );
+  const yearSessions = sessions.filter((row) => row.schoolYearId === detail.schoolYearId);
+  const listedSessions = showAllSundays ? yearSessions : yearSessions.slice(0, VISIBLE_SESSIONS);
   const birthday =
     student.dobDay === null || student.dobMonth === null
       ? '—'
@@ -242,7 +261,70 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
       </Card>
 
       <Card className="overflow-hidden">
-        <CardHeader title="Scores by quarter" subtitle="Attendance and marks this year" />
+        <CardHeader
+          title={shownYear === null ? 'Record by year' : `Record for ${shownYear.label}`}
+          subtitle={
+            studentYears.length > 1
+              ? 'Choose a year to see their class and marks then'
+              : `Their class and marks in ${yearLabel}`
+          }
+          action={
+            studentYears.length > 1 ? (
+              <Select
+                aria-label="School year"
+                className="w-auto"
+                value={detail.schoolYearId ?? ''}
+                onChange={(event) => {
+                  setShowAllSundays(false);
+                  setYearId(event.target.value);
+                }}
+              >
+                {studentYears.map((year) => (
+                  <option key={year.id} value={year.id}>
+                    {year.label}
+                  </option>
+                ))}
+              </Select>
+            ) : undefined
+          }
+        />
+        {yearClasses.length === 0 ? (
+          <p className="px-5 py-4 text-sm text-slate-500">Not enrolled in a class in {yearLabel}.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100">
+            {yearClasses.map(({ enrollment, className }) => (
+              <li
+                key={enrollment.id}
+                className="flex items-center justify-between gap-3 px-5 py-3"
+              >
+                <div className="min-w-0">
+                  <Link
+                    href={`/admin/classes/${enrollment.classId}` as `/admin/classes/${string}`}
+                    className="block truncate text-sm font-medium text-slate-900 hover:text-primary"
+                  >
+                    {className}
+                  </Link>
+                  <p className="text-xs text-slate-400">
+                    {enrollment.endedOn === null
+                      ? `Since ${formatDate(enrollment.startedOn)}`
+                      : `${formatDate(enrollment.startedOn)} — ${formatDate(enrollment.endedOn)}`}
+                  </p>
+                </div>
+                <Badge tone={enrollment.endedOn === null ? 'success' : 'neutral'}>
+                  {enrollment.endedOn === null
+                    ? 'Current'
+                    : enrollment.endReason === null
+                      ? 'Ended'
+                      : END_REASON_LABEL[enrollment.endReason]}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
+      <Card className="overflow-hidden">
+        <CardHeader title="Scores by quarter" subtitle={`Attendance and marks in ${yearLabel}`} />
         <Table caption="Quarter scores">
           <TableHead>
             <TableRow>
@@ -278,20 +360,20 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
 
       <Card className="overflow-hidden">
         <CardHeader
-          title="Register history"
+          title={`Register history, ${yearLabel}`}
           subtitle={
-            sessions.length > VISIBLE_SESSIONS
-              ? `Most recent ${VISIBLE_SESSIONS} of ${sessions.length} Sundays. Any of them may be corrected, including closed ones.`
+            listedSessions.length < yearSessions.length
+              ? `Most recent ${listedSessions.length} of ${yearSessions.length} Sundays. Any of them may be corrected, including closed ones.`
               : 'Any Sunday may be corrected, including closed ones'
           }
         />
-        {sessions.length === 0 ? (
+        {yearSessions.length === 0 ? (
           <p className="px-4 pb-4 text-sm text-slate-500">
-            No Sundays have been generated for this student yet.
+            No Sundays in {yearLabel} for this student.
           </p>
         ) : null}
         <ul className="divide-y divide-slate-100">
-          {sessions.slice(0, VISIBLE_SESSIONS).map((row) => {
+          {listedSessions.map((row) => {
             const access = sessionAccess(row.session.sessionDate, now);
             const marked = row.entry !== null;
 
@@ -371,6 +453,13 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
             );
           })}
         </ul>
+        {listedSessions.length < yearSessions.length ? (
+          <div className="border-t border-slate-100 p-3">
+            <Button variant="outline" size="sm" fullWidth onClick={() => setShowAllSundays(true)}>
+              Show all {yearSessions.length} Sundays
+            </Button>
+          </div>
+        ) : null}
       </Card>
 
       <MarkStudentModal
@@ -410,6 +499,9 @@ export function StudentProfile({ studentId }: { studentId: Uuid }) {
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium text-slate-900">{className}</p>
                 <p className="text-xs text-slate-400">
+                  {yearLabelById.has(enrollment.schoolYearId)
+                    ? `${yearLabelById.get(enrollment.schoolYearId)} · `
+                    : ''}
                   {enrollment.endedOn === null
                     ? `Since ${formatDate(enrollment.startedOn)}`
                     : enrollment.endedOn === enrollment.startedOn

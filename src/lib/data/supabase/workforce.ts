@@ -213,7 +213,7 @@ export async function getWorkerDetail(
   );
   if (profile === null) return null;
 
-  const [assignments, prepSessions, sundays, sundaysSoFar] = await Promise.all([
+  const [assignments, prepSessions, sundays, sundaysSoFar, invitations] = await Promise.all([
     client
       .from('class_assignments')
       .select('*, classes!inner(name), school_years!inner(label)')
@@ -238,9 +238,17 @@ export async function getWorkerDetail(
       .select('session_date, classes!inner(school_year_id)')
       .eq('classes.school_year_id', schoolYearId)
       .lte('session_date', today()),
+    // The latest only: a resend updates the row it has, but nothing promises there is just one.
+    client
+      .from('invitations')
+      .select('*')
+      .eq('profile_id', profileId)
+      .order('created_at', { ascending: false })
+      .limit(1),
   ]);
 
   const assignmentRows = unwrap(assignments, 'Loading class assignments');
+  const invitationRow = unwrap(invitations, 'Loading the invitation')[0];
   const prepSessionRows = unwrap(prepSessions, 'Loading prep sessions');
   const sundaysHeld = new Set(
     unwrap(sundaysSoFar, 'Counting Sundays held').map((row) => row.session_date),
@@ -284,6 +292,7 @@ export async function getWorkerDetail(
       className: embedded<{ name: string }>(row.classes).name,
       yearLabel: embedded<{ label: string }>(row.school_years).label,
     })),
+    invitation: invitationRow === undefined ? null : toInvitation(invitationRow),
   };
 }
 
@@ -607,10 +616,22 @@ export async function importWorkers(
     ];
   });
 
+  // Everyone is workforce; those the file marked as admins also get the admin role, matched back
+  // by phone like their class.
+  const adminRoles = rows.flatMap((row) => {
+    const profileId = idByPhone.get(row.phone);
+    return row.isAdmin === true && profileId !== undefined
+      ? [{ profile_id: profileId, role: 'admin' as const }]
+      : [];
+  });
+
   await Promise.all([
-    client.from('profile_roles').insert(
-      created.map((row) => ({ profile_id: row.id, role: 'workforce' as const })),
-    ),
+    client
+      .from('profile_roles')
+      .insert([
+        ...created.map((row) => ({ profile_id: row.id, role: 'workforce' as const })),
+        ...adminRoles,
+      ]),
     client.from('invitations').insert(
       created.map((row) => ({
         profile_id: row.id,

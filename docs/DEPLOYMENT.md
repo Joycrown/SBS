@@ -29,44 +29,41 @@ For each project, from Settings → API:
 
 ### Applying the schema
 
-Run every file in `supabase/migrations/` in filename order, via the dashboard SQL Editor or:
+Use the CLI, and only the CLI, so each project's history table stays a true record of what it has:
 
 ```bash
-for f in supabase/migrations/*.sql; do
-  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"
-done
+supabase db push --db-url "$DATABASE_URL" --dry-run   # lists what would be applied
+supabase db push --db-url "$DATABASE_URL"
 ```
 
-Apply to staging first and run the proof there before touching production.
+Apply to staging first and run the proof there before touching production. A password containing
+characters like `@`, `:` or `/` must be percent-encoded in `--db-url`.
+
+Name a new migration with the next number after the highest in the folder, e.g. `0027_<name>.sql`.
+The CLI records only the number, so two files sharing one look like a single migration and `db push`
+can no longer tell which a database has. `src/lib/data/supabase/migrations.test.ts` fails the unit
+tests if that happens.
 
 ### Migration history
 
-Applying a file through the dashboard SQL Editor runs the SQL but does not record it in
-`supabase_migrations.schema_migrations`. The CLI then believes nothing has been applied and
-`db push` replays from the first migration, failing on objects that already exist.
+Anything applied outside the CLI — the dashboard SQL Editor, `apply-migration.mjs`,
+`apply-all-migrations.mjs` — runs the SQL but is not recorded in
+`supabase_migrations.schema_migrations`. The next `db push` replays it and fails on objects that
+already exist.
 
 If that happens, tell the CLI what is already there:
 
 ```bash
-supabase migration list                                    # remote column blank means unrecorded
-supabase migration repair --status applied 0001 0002 ...    # record what is already applied
-supabase db push --dry-run                                  # expect "up to date"
+supabase migration list --db-url "$DATABASE_URL"                         # blank remote column = unrecorded
+supabase migration repair --db-url "$DATABASE_URL" --status applied 0027  # record what is already applied
+supabase db push --db-url "$DATABASE_URL" --dry-run                       # expect "up to date"
 ```
 
-**For a new project, use the CLI from the start** and this never arises:
+Files from `0009` onward were renumbered on 2026-10-08 to remove five duplicated numbers, so older
+commits and notes may refer to them by their previous numbers.
 
-```bash
-supabase link --project-ref <ref>
-supabase db push
-```
-
-To apply a single file without replaying history:
-
-```bash
-node scripts/apply-migration.mjs supabase/migrations/0006_example.sql
-```
-
-Runs inside a transaction, so a failure leaves nothing half-applied.
+`scripts/apply-migration.mjs` still applies one file inside a transaction, for when the CLI is
+unavailable. Repair the history afterwards.
 
 ### Generating types
 
@@ -123,6 +120,12 @@ The date must be a Sunday. Creates the year, four quarters of 13 lessons plus a 
 Sunday each, one class per category, all 224 class-Sundays and all 56 Thursdays. Idempotent on the
 label. After the first year, this is done from the School Year screen instead, which also handles
 closing the outgoing year and ending its enrolments.
+
+Activating a new year carries every class that is not archived into it, with the same name and
+capacity and the new year's Sundays, each linked to the class it came from. Workforce are not
+carried: assign them fresh, then use the Reshuffle screen, which picks up the students who finished
+last year in each category and deals them into the carried classes. See `docs/SCHEMA.md` for how the
+years link together.
 
 ### Proving the repository
 

@@ -9,7 +9,6 @@ import {
   FileWarning,
   KeyRound,
   MailWarning,
-  Send,
   Upload,
   XCircle,
 } from 'lucide-react';
@@ -18,7 +17,6 @@ import {
   Button,
   Card,
   CardHeader,
-  EmptyState,
   Spinner,
   Table,
   TableBody,
@@ -31,6 +29,9 @@ import {
 import { getRepository } from '@/lib/data/provider';
 import { describeSendGap, sendInvitations } from '@/lib/email/client';
 import { activateWorkers, describeActivation, type ActivationResult } from '@/lib/auth/activate';
+import { ChangeEmailModal, targetForInvitation, type ChangeEmailTarget } from '../ChangeEmailModal';
+import { InvitationList } from '../InvitationList';
+import { resendInvitation } from '../resendInvitation';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { InvitationRow } from '@/lib/data/repository';
 import type { Profile } from '@/lib/data/types';
@@ -66,6 +67,7 @@ export function WorkerImportScreen() {
   /** How many imported workers were given a surname password, for the done screen. */
   const [activation, setActivation] = useState<ActivationResult | null>(null);
   const [invitations, setInvitations] = useState<InvitationRow[]>([]);
+  const [emailTarget, setEmailTarget] = useState<ChangeEmailTarget | null>(null);
 
   const loadInvitations = useCallback(async () => {
     setInvitations(await repository.listInvitations());
@@ -127,6 +129,22 @@ export function WorkerImportScreen() {
     setSendGap(null);
   }
 
+  // Defined before the stages below, all of which end with it.
+  const invitationPanel = (
+    <>
+      <InvitationList
+        rows={invitations}
+        onResend={resend}
+        onChangeEmail={(row) => setEmailTarget(targetForInvitation(row))}
+      />
+      <ChangeEmailModal
+        target={emailTarget}
+        onClose={() => setEmailTarget(null)}
+        onSaved={loadInvitations}
+      />
+    </>
+  );
+
   if (stage === 'done') {
     return (
       <div className="space-y-3">
@@ -160,8 +178,8 @@ export function WorkerImportScreen() {
                 created either way, so a send failure is a follow-up action, not a failed import. */}
             {sendGap === null ? (
               <p className="mt-1 text-sm text-slate-500">
-                An invitation has been emailed to each. They claim their account with the link, then
-                sign in with their phone number.
+                A welcome email has gone to each, telling them to sign in with their phone number
+                and surname.
               </p>
             ) : (
               <div className="mx-auto mt-2 max-w-md rounded-xl bg-warning-subtle p-3 text-left">
@@ -171,7 +189,7 @@ export function WorkerImportScreen() {
                 </p>
                 <p className="mt-1 text-sm text-slate-600">
                   Everyone was created and appears on the Workforce screen. Use Resend below once
-                  email is working — nobody can sign in until they claim their account.
+                  email is working, or tell them their password yourself.
                 </p>
               </div>
             )}
@@ -189,21 +207,15 @@ export function WorkerImportScreen() {
           </div>
         </Card>
 
-        <InvitationList rows={invitations} onResend={resend} />
+        {invitationPanel}
       </div>
     );
   }
 
   async function resend(row: InvitationRow): Promise<void> {
     try {
-      // Refreshing the token is only half of it; without the letter nothing reaches them.
-      await repository.resendInvitation(row.invitation.id);
-      const gap = describeSendGap(await sendInvitations([row.profile.id]));
-
-      notify(
-        gap === null ? 'success' : 'error',
-        gap === null ? `Invitation resent to ${row.profile.fullName}` : gap,
-      );
+      const outcome = await resendInvitation(repository, targetForInvitation(row));
+      notify(outcome.tone, outcome.message);
       await loadInvitations();
     } catch (error) {
       notify('error', saveFailureMessage(error, 'resend that invitation'));
@@ -310,7 +322,7 @@ export function WorkerImportScreen() {
               {/* Stated before the button, not after the fact: assignment and remote status are
                   both easy to get wrong in a spreadsheet and invisible in a row count. */}
               <ul className="mt-2 space-y-1 text-sm text-slate-600">
-                <li>Each receives an invitation to claim their account.</li>
+                <li>Each is emailed a welcome with how to sign in.</li>
                 {preview.byClass.map((entry) => (
                   <li key={entry.name}>
                     {entry.count} joining <span className="font-medium">{entry.name}</span>
@@ -325,6 +337,12 @@ export function WorkerImportScreen() {
                   <li>
                     {preview.alwaysRemote} marked always remote, so the prep room records their
                     Thursdays.
+                  </li>
+                )}
+                {preview.admins === 0 ? null : (
+                  <li>
+                    {preview.admins} made {preview.admins === 1 ? 'an admin' : 'admins'}, so they
+                    can mark workforce attendance on the Attendance screen.
                   </li>
                 )}
               </ul>
@@ -492,73 +510,8 @@ export function WorkerImportScreen() {
         </div>
       </Card>
 
-      <InvitationList rows={invitations} onResend={resend} />
+      {invitationPanel}
     </div>
-  );
-}
-
-function InvitationList({
-  rows,
-  onResend,
-}: {
-  rows: readonly InvitationRow[];
-  onResend: (row: InvitationRow) => Promise<void>;
-}) {
-  const outstanding = rows.filter((row) => row.invitation.status !== 'claimed');
-
-  return (
-    <Card className="overflow-hidden">
-      <CardHeader
-        title="Invitations"
-        subtitle={
-          outstanding.length === 0
-            ? 'Every account has been claimed'
-            : `${outstanding.length} outstanding`
-        }
-      />
-      {rows.length === 0 ? (
-        <EmptyState
-          icon={<MailWarning className="h-5 w-5" />}
-          title="No invitations yet"
-          description="Import workers to queue their invitations."
-        />
-      ) : (
-        <ul className="divide-y divide-slate-100">
-          {rows.slice(0, 15).map((row) => (
-            <li
-              key={row.invitation.id}
-              className="flex items-center justify-between gap-3 px-4 py-2.5"
-            >
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium text-slate-900">
-                  {row.profile.fullName}
-                </p>
-                <p className="truncate text-xs text-slate-400">{row.profile.email}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Badge
-                  tone={
-                    row.invitation.status === 'claimed'
-                      ? 'success'
-                      : row.invitation.status === 'expired'
-                        ? 'danger'
-                        : 'warning'
-                  }
-                >
-                  {row.invitation.status}
-                </Badge>
-                {row.invitation.status === 'claimed' ? null : (
-                  <Button variant="outline" size="sm" onClick={() => void onResend(row)}>
-                    <Send aria-hidden className="h-3.5 w-3.5" />
-                    Resend
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Card>
   );
 }
 

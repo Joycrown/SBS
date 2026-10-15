@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Gift } from 'lucide-react';
+import { Gift, Mail, Send } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, Checkbox, Modal, Skeleton, useToast } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import type { AppRole, PrepSession } from '@/lib/data/types';
@@ -17,7 +17,15 @@ import {
   grantEligibility,
   isPastGrantCutoff,
 } from '@/lib/domain/passRequest';
+import {
+  INVITATION_STATE_LABEL,
+  invitationState,
+  needsResend,
+  type InvitationState,
+} from '@/lib/domain/invitations';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
+import { ChangeEmailModal, type ChangeEmailTarget } from './ChangeEmailModal';
+import { resendInvitation } from './resendInvitation';
 import type { AttendanceDayState } from './useAttendanceDay';
 
 export interface WorkerDetailCardProps {
@@ -26,6 +34,8 @@ export interface WorkerDetailCardProps {
   /** Shared with the marking panel, so today's session is fetched once for the screen. */
   attendance: AttendanceDayState;
   onToggleRemote: (isAlwaysRemote: boolean) => Promise<void>;
+  /** Their email or invitation changed, so the roster and the invitations list need reloading. */
+  onAccountChanged: () => Promise<void>;
 }
 
 /** Everything the grant action needs, all of it about the upcoming Thursday. */
@@ -43,6 +53,7 @@ export function WorkerDetailCard({
   schoolYearId,
   attendance,
   onToggleRemote,
+  onAccountChanged,
 }: WorkerDetailCardProps) {
   const repository = useMemo(() => getRepository(), []);
   const { notify } = useToast();
@@ -54,6 +65,8 @@ export function WorkerDetailCard({
   const [isGranting, setGranting] = useState(false);
   const [roles, setRoles] = useState<AppRole[]>([]);
   const [isSavingRole, setSavingRole] = useState(false);
+  const [isResending, setResending] = useState(false);
+  const [emailTarget, setEmailTarget] = useState<ChangeEmailTarget | null>(null);
 
   const load = useCallback(async () => {
     const [record, year, me, held] = await Promise.all([
@@ -130,6 +143,20 @@ export function WorkerDetailCard({
           isPastCutoff: isPastGrantCutoff(grant.session.sessionDate),
         });
 
+  const invitation = detail.invitation;
+  const accessState = invitation === null ? null : invitationState(invitation);
+  const hasSignIn = detail.profile.authUserId !== null;
+  // With no invitation on record, a resend is still worth offering to someone who cannot get in.
+  const canResend = accessState === null ? !hasSignIn : needsResend(accessState);
+  const account: ChangeEmailTarget = {
+    profileId,
+    fullName: detail.profile.fullName,
+    email: detail.profile.email,
+    invitationId: invitation?.id ?? null,
+    hasSignIn,
+    canResend,
+  };
+
   return (
     <Card>
       <CardHeader
@@ -183,6 +210,56 @@ export function WorkerDetailCard({
           </div>
         ))}
       </dl>
+
+      {/* Beside the contact details it depends on: an invitation that never arrived is usually an
+          address typed wrong, and both fixes live here. */}
+      <div className="border-t border-slate-100 p-4">
+        <div className="flex items-center gap-2">
+          <p className="label-micro">Sign-in & invitation</p>
+          {accessState === null ? null : (
+            <Badge tone={ACCESS_TONE[accessState]}>{INVITATION_STATE_LABEL[accessState]}</Badge>
+          )}
+        </div>
+        <p className="mt-1.5 text-sm text-slate-600">
+          {accessSummary(accessState, invitation, detail.profile.phone, hasSignIn)}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {canResend ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              isLoading={isResending}
+              onClick={() => {
+                setResending(true);
+                void resendInvitation(repository, account)
+                  .then(async (outcome) => {
+                    notify(outcome.tone, outcome.message);
+                    await Promise.all([load(), onAccountChanged()]);
+                  })
+                  .catch((error: unknown) =>
+                    notify('error', saveFailureMessage(error, 'resend that invitation')),
+                  )
+                  .finally(() => setResending(false));
+              }}
+            >
+              <Send aria-hidden className="h-3.5 w-3.5" />
+              Resend invitation
+            </Button>
+          ) : null}
+          <Button variant="outline" size="sm" onClick={() => setEmailTarget(account)}>
+            <Mail aria-hidden className="h-3.5 w-3.5" />
+            Change email
+          </Button>
+        </div>
+      </div>
+
+      <ChangeEmailModal
+        target={emailTarget}
+        onClose={() => setEmailTarget(null)}
+        onSaved={async () => {
+          await Promise.all([load(), onAccountChanged()]);
+        }}
+      />
 
       <div className="border-t border-slate-100 p-4">
         <p className="label-micro mb-2">Class assignment</p>
@@ -381,4 +458,43 @@ export function WorkerDetailCard({
       )}
     </Card>
   );
+}
+
+const ACCESS_TONE: Record<InvitationState, 'success' | 'warning' | 'danger' | 'neutral'> = {
+  signed_in: 'success',
+  pending: 'warning',
+  expired: 'danger',
+  revoked: 'neutral',
+};
+
+/** Where they stand, in one sentence, and what a resend will do for them. */
+function accessSummary(
+  state: InvitationState | null,
+  invitation: WorkerDetail['invitation'],
+  phone: string,
+  hasSignIn: boolean,
+): string {
+  const onDate = (iso: string): string => formatDate(iso.slice(0, 10));
+  const noSignIn = hasSignIn
+    ? ''
+    : ' Resending also gives them a sign-in, with their surname as the password.';
+
+  if (state === 'signed_in') {
+    return `Signed in${
+      invitation?.claimedAt === null || invitation?.claimedAt === undefined
+        ? ''
+        : ` first on ${onDate(invitation.claimedAt)}`
+    }. They sign in with ${phone}.`;
+  }
+  if (state === 'expired' && invitation !== null) {
+    return `Their invitation expired on ${onDate(invitation.expiresAt)} and they have not signed in yet.${noSignIn}`;
+  }
+  if (state === 'pending' && invitation !== null) {
+    return `Invited, but they have not signed in yet. The invitation expires on ${onDate(invitation.expiresAt)}.${noSignIn}`;
+  }
+  if (state === 'revoked') return 'Their invitation was withdrawn.';
+
+  return hasSignIn
+    ? `No invitation on record. They sign in with ${phone}.`
+    : `No invitation on record and no sign-in yet.${noSignIn}`;
 }

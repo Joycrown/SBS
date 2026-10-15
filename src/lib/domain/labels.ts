@@ -7,6 +7,7 @@ import type { AttendanceStatus, ClassPosition, EnrollmentEndReason } from '@/lib
 export const END_REASON_LABEL: Record<EnrollmentEndReason, string> = {
   year_ended: 'Year ended',
   moved_category: 'Moved category',
+  moved_class: 'Moved class',
   left_school: 'Left school',
   removed: 'Removed',
 };

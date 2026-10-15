@@ -3,6 +3,13 @@
  * Creates the first Super Admin: an auth user plus the profile and role rows the policies read.
  *
  *   node scripts/seed-super-admin.mjs "Full Name" 08012345678 person@example.com [password]
+ *   node scripts/seed-super-admin.mjs --prod "Full Name" 08012345678 person@example.com [password]
+ *
+ * Without --prod it targets NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY, which in
+ * .env.local is staging. With --prod it reads PROD_SUPABASE_URL and PROD_SUPABASE_SERVICE_ROLE_KEY
+ * instead, so production is only ever reached on purpose. On production the built-in default
+ * password is refused — it is written in this file — and a random one is generated unless a
+ * password is given.
  *
  * Idempotent — running it again updates the existing profile rather than failing. Uses the
  * service role because there is no signed-in user yet to satisfy RLS.
@@ -11,6 +18,7 @@
  * that client pulls in realtime, which needs a native WebSocket that Node 20 does not provide.
  */
 
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 function loadEnv(path) {
@@ -30,20 +38,29 @@ function loadEnv(path) {
 
 const env = { ...loadEnv('.env.local'), ...process.env };
 
-const [fullName, rawPhone, email, providedPassword] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const isProd = args.includes('--prod');
+const [fullName, rawPhone, email, providedPassword] = args.filter((arg) => !arg.startsWith('--'));
 
 if (fullName === undefined || rawPhone === undefined || email === undefined) {
-  console.error('Usage: node scripts/seed-super-admin.mjs "Full Name" <phone> <email> [password]');
+  console.error(
+    'Usage: node scripts/seed-super-admin.mjs [--prod] "Full Name" <phone> <email> [password]',
+  );
   process.exit(1);
 }
 
-const url = env.NEXT_PUBLIC_SUPABASE_URL;
-const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
+const urlVar = isProd ? 'PROD_SUPABASE_URL' : 'NEXT_PUBLIC_SUPABASE_URL';
+const keyVar = isProd ? 'PROD_SUPABASE_SERVICE_ROLE_KEY' : 'SUPABASE_SERVICE_ROLE_KEY';
+const url = env[urlVar];
+const serviceKey = env[keyVar];
 
 if (url === undefined || serviceKey === undefined) {
-  console.error('NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.');
+  console.error(`${urlVar} and ${keyVar} must be set.`);
   process.exit(1);
 }
+
+// Named before anything is written, so the operator can stop if it is the wrong project.
+console.log(`Target: ${new URL(url).hostname}${isProd ? '  (PRODUCTION)' : ''}`);
 
 // Same normalisation the app uses, so the phone stored here is what sign-in will look up.
 const phone = (() => {
@@ -56,7 +73,16 @@ if (!/^0[789][01]\d{8}$/.test(phone)) {
   process.exit(1);
 }
 
-const password = providedPassword ?? 'SbsAdmin2026';
+const DEFAULT_PASSWORD = 'SbsAdmin2026';
+
+if (isProd && providedPassword === DEFAULT_PASSWORD) {
+  console.error('That password is written in this script. Choose another for production.');
+  process.exit(1);
+}
+
+// Random on production when none is given: the default is readable by anyone with the repository.
+const password =
+  providedPassword ?? (isProd ? randomBytes(12).toString('base64url') : DEFAULT_PASSWORD);
 
 const authHeaders = {
   apikey: serviceKey,
@@ -171,3 +197,4 @@ console.log('  roles       super_admin');
 console.log('\nSign in with:');
 console.log(`  phone     ${phone}`);
 console.log(`  password  ${password}`);
+if (isProd) console.log('\nChange this password after the first sign-in, from Your account.');

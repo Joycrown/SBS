@@ -10,6 +10,7 @@ export const WORKER_COLUMNS = [
   'always_remote',
   'class',
   'position',
+  'admin',
 ] as const;
 
 type WorkerColumn = (typeof WORKER_COLUMNS)[number];
@@ -17,6 +18,7 @@ type WorkerColumn = (typeof WORKER_COLUMNS)[number];
 const REQUIRED_COLUMNS: readonly WorkerColumn[] = ['full_name', 'phone', 'email'];
 
 const TRUTHY = new Set(['yes', 'true', '1', 'y']);
+const FALSY = new Set(['no', 'false', '0', 'n']);
 
 const POSITIONS = new Set(['teacher', 'secretary']);
 
@@ -35,6 +37,8 @@ export interface WorkerRow {
    */
   classId: string | null;
   position: 'teacher' | 'secretary' | null;
+  /** Given the admin role on import, so they can mark workforce attendance. */
+  isAdmin: boolean;
 }
 
 export interface WorkerRowError {
@@ -315,6 +319,20 @@ export function validateWorkerCsv(
       });
     }
 
+    /*
+     * Stricter than always_remote, which reads anything unrecognised as no. This one grants a
+     * permission, so a typo must be sent back to be fixed rather than quietly decide whether someone
+     * can mark the workforce's attendance.
+     */
+    const adminRaw = optional(columnAt(row, 'admin'))?.toLowerCase() ?? null;
+    if (adminRaw !== null && !TRUTHY.has(adminRaw) && !FALSY.has(adminRaw)) {
+      errors.push({
+        lineNumber,
+        column: 'admin',
+        message: `Admin must be yes, no or blank, got "${adminRaw}"`,
+      });
+    }
+
     if (errors.length > before) return;
     if (fullName === null || phoneRaw === null || email === null) return;
 
@@ -332,6 +350,7 @@ export function validateWorkerCsv(
       // Teacher by default when a class is named: a class needs teachers, and DECISIONS.md makes
       // position a label rather than a permission, so the safer default is the common one.
       position: classId === null ? null : positionRaw === 'secretary' ? 'secretary' : 'teacher',
+      isAdmin: adminRaw !== null && TRUTHY.has(adminRaw),
     });
   });
 
@@ -358,6 +377,8 @@ export interface ImportPreview {
   assigned: number;
   unassigned: number;
   alwaysRemote: number;
+  /** Given the admin role, which is a permission and so worth seeing before it is granted. */
+  admins: number;
   /** Class name to the number of people joining it, for a per-class breakdown. */
   byClass: Array<{ name: string; count: number }>;
 }
@@ -382,6 +403,7 @@ export function previewImport(
     assigned,
     unassigned: rows.length - assigned,
     alwaysRemote: rows.filter((row) => row.isAlwaysRemote).length,
+    admins: rows.filter((row) => row.isAdmin).length,
     byClass: [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => a.name.localeCompare(b.name)),
@@ -395,7 +417,7 @@ export function previewImport(
  * downloadable template leaves it blank — see `workerCsvTemplate`.
  */
 export const WORKER_EXAMPLE_ROW =
-  'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,Adults A,teacher';
+  'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,Adults A,teacher,no';
 
 /**
  * What each column means, in the words of someone filling in a spreadsheet.
@@ -418,6 +440,10 @@ export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]>
   ['always_remote', 'Optional. yes if they attend prep online every week. Defaults to no.'],
   ['class', 'Optional. The exact class name, as it appears on the Classes screen.'],
   ['position', 'Optional. teacher or secretary. Defaults to teacher when a class is named.'],
+  [
+    'admin',
+    'Optional. yes to make them an admin — they can mark workforce attendance on the Attendance screen, and nothing else. no or blank leaves them a worker.',
+  ],
 ];
 
 /**
@@ -432,7 +458,7 @@ export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]>
 export function workerCsvTemplate(): string {
   return [
     WORKER_COLUMNS.join(','),
-    'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,,',
-    'Musa Danjuma,Danjuma,08030000003,musa.danjuma@example.com,male,yes,,',
+    'Grace Adeyemi,Adeyemi,08030000002,grace.adeyemi@example.com,female,no,,,no',
+    'Musa Danjuma,Danjuma,08030000003,musa.danjuma@example.com,male,yes,,,no',
   ].join('\n');
 }

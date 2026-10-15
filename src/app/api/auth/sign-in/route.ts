@@ -69,6 +69,18 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  /*
+   * Signing in is what "claimed" means now that an account arrives with its password set. Marked
+   * here so the invitations list shows only the people who have never got in — the ones a resend
+   * is for. Service role, because only a Super Admin may write invitations; a failure is ignored,
+   * since it must never stand between someone and their sign-in.
+   */
+  await serviceClient()
+    .from('invitations')
+    .update({ status: 'claimed', claimed_at: new Date().toISOString() })
+    .eq('profile_id', user.profile.id)
+    .neq('status', 'claimed');
+
   return Response.json({
     ok: true,
     redirectTo: landingHref({

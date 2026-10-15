@@ -253,7 +253,15 @@ export function SchoolYearScreen() {
       setActivatingId(yearId);
       try {
         const activated = await repository.activateSchoolYear(yearId);
-        notify('success', `${activated.label} is now active`);
+        const carried = activated.carriedClasses;
+        notify(
+          'success',
+          carried === 0
+            ? `${activated.year.label} is now active`
+            : `${activated.year.label} is now active with ${carried} ${
+                carried === 1 ? 'class' : 'classes'
+              } carried over. Reshuffle the students into them next.`,
+        );
         await load();
       } catch (error) {
         notify('error', saveFailureMessage(error, 'activate the year'));
@@ -554,6 +562,11 @@ export function SchoolYearScreen() {
                 <Check aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 {draft.label} is ready. Activating it closes {activeYear?.label ?? 'the current year'}{' '}
                 and ends every open enrolment.
+              </p>
+              <p className="text-xs text-slate-500">
+                Every class that is not archived carries into {draft.label} with the same name and
+                capacity. Teachers and secretaries do not: assign them fresh, then reshuffle the
+                students into the classes.
               </p>
               <Button
                 fullWidth

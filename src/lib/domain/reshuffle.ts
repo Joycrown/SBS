@@ -30,6 +30,45 @@ export interface ShuffleOptions {
   categoryName: string;
   /** Fixed seed keeps a preview stable until the Super Admin asks for another. */
   seed: number;
+  /**
+   * The classes the year already has, in the order they are filled. Students are dealt into these
+   * first, by name, so the classes carried over from last year are the ones that receive them.
+   */
+  classNames?: readonly string[];
+  /**
+   * Every name already taken in the category this year, archived classes included. A class the
+   * plan needs beyond `classNames` is given the next letter that none of these use.
+   */
+  takenNames?: readonly string[];
+}
+
+/**
+ * Names for `count` classes: the existing ones first, then `<Category> <letter>` for any more,
+ * skipping letters already in use so a new class can never land on an existing one's name.
+ */
+export function nameClasses(
+  count: number,
+  categoryName: string,
+  existing: readonly string[] = [],
+  taken: readonly string[] = [],
+): string[] {
+  const names = existing.slice(0, Math.max(0, count));
+  const used = new Set([...existing, ...taken].map((name) => name.toLowerCase()));
+
+  for (let letter = 0; names.length < count; letter += 1) {
+    // Past Z the letters run on as AA, AB…, which no school will reach but which never collides.
+    const suffix =
+      letter < 26
+        ? String.fromCharCode(65 + letter)
+        : `${String.fromCharCode(64 + Math.floor(letter / 26))}${String.fromCharCode(65 + (letter % 26))}`;
+    const candidate = `${categoryName} ${suffix}`;
+    if (used.has(candidate.toLowerCase())) continue;
+
+    used.add(candidate.toLowerCase());
+    names.push(candidate);
+  }
+
+  return names;
 }
 
 /**
@@ -47,6 +86,7 @@ export function planReshuffle(
     return { classes: [], unplaced: [...candidates] };
   }
 
+  const names = nameClasses(classCount, categoryName, options.classNames, options.takenNames);
   const random = createRandom(seed);
 
   const byGender = (gender: Gender): ShuffleCandidate[] =>
@@ -93,7 +133,7 @@ export function planReshuffle(
 
     return {
       index,
-      name: `${categoryName} ${String.fromCharCode(65 + index)}`,
+      name: names[index] ?? `${categoryName} ${String.fromCharCode(65 + index)}`,
       students: [...students].sort((a, b) => a.fullName.localeCompare(b.fullName)),
       maleCount,
       femaleCount: students.length - maleCount,

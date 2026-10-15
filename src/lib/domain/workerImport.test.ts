@@ -109,6 +109,37 @@ describe('optional fields', () => {
     expect(report.valid.map((row) => row.isAlwaysRemote)).toEqual([true, true, true, false]);
   });
 
+  it('reads the admin column, defaulting to no', () => {
+    const report = validateWorkerCsv(
+      [
+        'full_name,phone,email,admin',
+        'A Worker,08030000002,a@example.com,yes',
+        'B Worker,08030000003,b@example.com,No',
+        'C Worker,08030000004,c@example.com,',
+      ].join('
+'),
+    );
+
+    expect(report.errors).toEqual([]);
+    expect(report.valid.map((row) => row.isAdmin)).toEqual([true, false, false]);
+  });
+
+  it('treats a file without the admin column as nobody being an admin', () => {
+    const report = validateWorkerCsv(file(WORKER));
+
+    expect(report.valid[0]?.isAdmin).toBe(false);
+  });
+
+  it('rejects an admin value it cannot read, rather than guessing', () => {
+    const report = validateWorkerCsv(
+      ['full_name,phone,email,admin', 'A Worker,08030000002,a@example.com,admn'].join('
+'),
+    );
+
+    expect(report.valid).toEqual([]);
+    expect(report.errors[0]?.column).toBe('admin');
+  });
+
   it('normalises an international phone to local form', () => {
     const report = validateWorkerCsv(file('Grace,+2348030000002,g@example.com,,'));
 
@@ -145,5 +176,7 @@ describe('workerCsvTemplate', () => {
     expect(report.errors).toEqual([]);
     expect(report.valid).toHaveLength(2);
     expect(report.valid[1]?.isAlwaysRemote).toBe(true);
+    // An example imported by mistake must not hand out a permission.
+    expect(report.valid.every((row) => !row.isAdmin)).toBe(true);
   });
 });

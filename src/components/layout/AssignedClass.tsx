@@ -1,5 +1,6 @@
 'use client';
 
+import { Archive } from 'lucide-react';
 import { Card, EmptyState, Skeleton } from '@/components/ui';
 import { useSession } from './SessionProvider';
 
@@ -30,6 +31,28 @@ export function AssignedClass({ screen: Screen }: { screen: React.ComponentType<
           description="Class screens open once an administrator assigns you to a class for this year."
         />
       </Card>
+    );
+  }
+
+  /*
+   * Archived while they were still assigned. The screen stays in view, greyed and out of reach, so
+   * it is plain the class is closed rather than broken. The database already grants nothing in an
+   * archived class; `inert` keeps every control here from being reached at all, by mouse or keyboard.
+   */
+  if (session.isClassArchived) {
+    return (
+      <div className="space-y-3">
+        <Card>
+          <EmptyState
+            icon={<Archive className="h-5 w-5" />}
+            title={`${session.className ?? 'Your class'} has been archived`}
+            description="Nothing can be recorded for it now. Ask the Super Admin to assign you to another class."
+          />
+        </Card>
+        <div inert aria-hidden className="pointer-events-none select-none opacity-40 grayscale">
+          <Screen classId={session.classId} />
+        </div>
+      </div>
     );
   }
 

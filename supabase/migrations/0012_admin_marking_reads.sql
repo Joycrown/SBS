@@ -1,6 +1,6 @@
--- The last two reads the marking screen needs, which 0010 missed.
+-- The last two reads the marking screen needs, which 0011 missed.
 --
--- 0010 opened profiles, roles, class assignments and the two attendance tables to an admin. Running
+-- 0011 opened profiles, roles, class assignments and the two attendance tables to an admin. Running
 -- the screen as an admin showed two things still closed, and one of them is not cosmetic.
 
 -- ---------------------------------------------------------------------------
