@@ -100,7 +100,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
     // An admin's only screen. A Super Admin sees it too — the same marking, without having to open
     // a worker's record one at a time.
     href: '/admin/attendance',
-    label: 'Attendance',
+    // Named for whose attendance it is: "Attendance" alone read as the students' register, and an
+    // admin looking for the workforce did not recognise it as theirs.
+    label: 'Workforce attendance',
     icon: 'attendance',
     section: 'administration',
     roles: ['super_admin', 'admin'],

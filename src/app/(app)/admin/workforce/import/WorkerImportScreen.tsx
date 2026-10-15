@@ -342,7 +342,7 @@ export function WorkerImportScreen() {
                 {preview.admins === 0 ? null : (
                   <li>
                     {preview.admins} made {preview.admins === 1 ? 'an admin' : 'admins'}, so they
-                    can mark workforce attendance on the Attendance screen.
+                    can mark attendance on the Workforce attendance screen.
                   </li>
                 )}
               </ul>
