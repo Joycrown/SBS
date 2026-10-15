@@ -24,7 +24,7 @@ export async function sendEmail(message: EmailMessage): Promise<SendOutcome> {
   if (recipient === null) {
     return {
       status: 'skipped',
-      reason: `${message.to} is not on the allowlist for this environment. Set DEV_EMAIL_OVERRIDE to receive it yourself instead.`,
+      reason: `${message.to} is not on the allowlist for this environment. Set EMAIL_DELIVER_ALL=true to email real recipients, or DEV_EMAIL_OVERRIDE to receive it yourself instead.`,
     };
   }
 

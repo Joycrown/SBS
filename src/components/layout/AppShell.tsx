@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ArrowLeft, LogOut, Menu } from 'lucide-react';
@@ -9,6 +9,7 @@ import { endSession } from '@/lib/auth/session';
 import type { AppRole } from '@/lib/data/types';
 import { canVisit, landingHref, parentHref, visibleNavItems } from '@/lib/domain/navigation';
 import { OfflineBanner } from './OfflineBanner';
+import { PullIndicator, usePullToRefresh } from './PullToRefresh';
 import { Sidebar } from './Sidebar';
 import { usePendingPassRequests } from './usePendingPassRequests';
 import { useSession } from './SessionProvider';
@@ -46,6 +47,10 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
   const router = useRouter();
   const { session, isReady, loadError, retry } = useSession();
   const [isNavOpen, setNavOpen] = useState(false);
+  // The pane that scrolls, held as state so pull-to-refresh attaches once it has rendered.
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const reload = useCallback(() => window.location.reload(), []);
+  const pull = usePullToRefresh(scroller, reload);
 
   const items =
     session === null
@@ -181,7 +186,13 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
 
   if (isBare) {
     return (
-      <div className="flex min-h-dvh flex-col">
+      // Scrolls its own pane like the full shell does, so pull-to-refresh works here too.
+      <div
+        ref={setScroller}
+        data-viewport-locked
+        className="flex h-dvh flex-col overflow-y-auto overscroll-y-contain"
+      >
+        <PullIndicator {...pull} />
         <OfflineBanner />
         <main className="flex flex-1 flex-col">{isPermitted ? children : null}</main>
       </div>
@@ -202,7 +213,11 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
         badges={{ '/admin/passes': pendingPasses }}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+      <div
+        ref={setScroller}
+        className="flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain"
+      >
+        <PullIndicator {...pull} />
         <OfflineBanner />
         <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 backdrop-blur">
           <div className="flex items-center gap-3 px-4 py-3">

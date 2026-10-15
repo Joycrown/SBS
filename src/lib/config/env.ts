@@ -37,6 +37,13 @@ const serverSchema = z.object({
    * are not allowlisted. Ignored in production, where mail must reach the person it names.
    */
   DEV_EMAIL_OVERRIDE: z.string().optional(),
+  /**
+   * `true` lets a staging deployment email anyone, not only the allowlisted test domains, so testers
+   * receive their own invitations and resets. Opt-in because staging's scheduled jobs then reach
+   * every real address in its data too. DEV_EMAIL_OVERRIDE still wins when both are set. Ignored in
+   * production, which always delivers.
+   */
+  EMAIL_DELIVER_ALL: z.enum(['true', 'false', '']).optional(),
   APP_URL: z.string().url().optional(),
   CRON_SECRET: z.string().optional(),
 });

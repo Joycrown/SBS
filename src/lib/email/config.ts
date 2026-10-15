@@ -34,9 +34,12 @@ export function isSendable(address: string, production: boolean): boolean {
 /**
  * Where a message should actually go.
  *
- * Outside production, `DEV_EMAIL_OVERRIDE` redirects every message to one inbox instead of dropping
- * it. That makes a staging invitation or password reset testable end to end without weakening the
- * allowlist, which exists so a staging run cannot reach a real worker.
+ * Outside production, in order:
+ * - `DEV_EMAIL_OVERRIDE` redirects every message to one inbox instead of dropping it, which makes a
+ *   staging invitation or reset testable end to end without reaching anyone else.
+ * - `EMAIL_DELIVER_ALL` sends to the real recipient, for testing with real people who need their
+ *   own letters. A deliberate switch, because the scheduled jobs reach them too.
+ * - Otherwise only the allowlist, so a staging run cannot reach a real worker by accident.
  *
  * Null means send nowhere — the recipient is neither allowlisted nor redirected.
  */
@@ -44,18 +47,27 @@ export function routeRecipient(
   address: string,
   production: boolean,
   override: string | undefined,
+  deliverAll = false,
 ): string | null {
   if (production) return address;
 
   const redirect = override?.trim() ?? '';
   if (redirect !== '') return redirect;
 
+  if (deliverAll) return address;
+
   return isSendable(address, false) ? address : null;
 }
 
 /** The environment-reading edge, kept apart so the rule above stays testable. */
 export function resolveRecipient(address: string): string | null {
-  return routeRecipient(address, isProduction(), serverEnv().DEV_EMAIL_OVERRIDE);
+  const server = serverEnv();
+  return routeRecipient(
+    address,
+    isProduction(),
+    server.DEV_EMAIL_OVERRIDE,
+    server.EMAIL_DELIVER_ALL === 'true',
+  );
 }
 
 export function canSendTo(address: string): boolean {
