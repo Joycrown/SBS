@@ -116,8 +116,7 @@ describe('optional fields', () => {
         'A Worker,08030000002,a@example.com,yes',
         'B Worker,08030000003,b@example.com,No',
         'C Worker,08030000004,c@example.com,',
-      ].join('
-'),
+      ].join('\n'),
     );
 
     expect(report.errors).toEqual([]);
@@ -132,8 +131,7 @@ describe('optional fields', () => {
 
   it('rejects an admin value it cannot read, rather than guessing', () => {
     const report = validateWorkerCsv(
-      ['full_name,phone,email,admin', 'A Worker,08030000002,a@example.com,admn'].join('
-'),
+      ['full_name,phone,email,admin', 'A Worker,08030000002,a@example.com,admn'].join('\n'),
     );
 
     expect(report.valid).toEqual([]);
