@@ -2,10 +2,22 @@ import { isSunday, prepDateForSunday, quarterSundays } from '@/lib/domain/calend
 import { recalculateQuarters, yearEndFrom } from '@/lib/domain/quarterEdit';
 import { sessionScore } from '@/lib/domain/scoring';
 import { planSchoolYear } from '@/lib/domain/schoolYearPlan';
-import type { AttendanceStatus, Class, DateOnly, SchoolYear, Uuid } from '@/lib/data/types';
 import type {
+  AttendanceStatus,
+  Class,
+  DateOnly,
+  SchoolYear,
+  SchoolYearStatus,
+  Student,
+  Uuid,
+} from '@/lib/data/types';
+import type {
+  ActivatedYear,
   AdminOverview,
+  ArchivedClassRow,
+  ClassStudentRow,
   ClassSundayActivity,
+  ClassYearLink,
   CommitReshuffleInput,
   CreateClassInput,
   CreateSchoolYearInput,
@@ -16,6 +28,7 @@ import type {
   RegisterGrid,
   ReshuffleCandidateRow,
   ScoreRanking,
+  UpdateClassInput,
   VisitorByClassRow,
   WorkforceReportRow,
 } from '@/lib/data/repository';
@@ -23,6 +36,7 @@ import {
   toCategory,
   toClass,
   toClassSession,
+  toEnrollment,
   toPrepSession,
   toProfile,
   toQuarter,
@@ -32,8 +46,13 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { isFrequentlyAbsent } from '@/lib/domain/absence';
-import { getActiveSchoolYear, listCategories } from './core';
-import { CONVERSION_THRESHOLD, invalidateReferenceCache, today } from './shared';
+import { getActiveSchoolYear, listCategories, listSchoolYears } from './core';
+import {
+  CONVERSION_THRESHOLD,
+  invalidateReferenceCache,
+  requireActiveYearId,
+  today,
+} from './shared';
 
 export async function updateYearAllowances(
   client: Client,
@@ -66,8 +85,8 @@ export async function updateYearAllowances(
  * Opens the next year as a draft: the year, its quarters, and every Sunday and Thursday.
  *
  * Created as a draft rather than active because only one year may be active at a time and the
- * current one has to be closed first. Classes are not created here — they come from the reshuffle,
- * which decides how many each category needs.
+ * current one has to be closed first. Classes are not created here: they are carried over from the
+ * outgoing year when this one is activated, so a class archived in the meantime is not brought along.
  */
 export async function createSchoolYear(
   client: Client,
@@ -467,20 +486,21 @@ export async function setQuarterLessonCounts(
 /**
  * Closes the active year and activates this one.
  *
- * Every open enrolment in the outgoing year is ended with `year_ended`, so the reshuffle starts from
- * a clean slate and last year's class stays on each student's record. The order matters: only one
+ * Every class that is not archived is carried into the new year first, with its Sundays. Then every
+ * open enrolment in the outgoing year is ended with `year_ended`, so the reshuffle starts from a
+ * clean slate and last year's class stays on each student's record. The order matters: only one
  * year may be active, enforced by a partial unique index, so the old one must close first.
  */
 export async function activateSchoolYear(
   client: Client,
   schoolYearId: Uuid,
-): Promise<SchoolYear> {
+): Promise<ActivatedYear> {
   const target = unwrapMaybe(
     await client.from('school_years').select('*').eq('id', schoolYearId).maybeSingle(),
     'Loading the school year',
   );
   if (target === null) throw new Error('That school year could not be found.');
-  if (target.status === 'active') return toSchoolYear(target);
+  if (target.status === 'active') return { year: toSchoolYear(target), carriedClasses: 0 };
   if (target.status === 'closed') {
     throw new Error('A closed year cannot be reopened.');
   }
@@ -489,6 +509,11 @@ export async function activateSchoolYear(
     await client.from('school_years').select('id, ends_on').eq('status', 'active').maybeSingle(),
     'Loading the active school year',
   );
+
+  // Carried before anything closes. If copying fails part way, the outgoing year is still the active
+  // one, and trying again picks up where it stopped rather than leaving a new year with no classes.
+  const carriedClasses =
+    current === null ? 0 : await carryClassesForward(client, current.id, schoolYearId);
 
   if (current !== null) {
     unwrap(
@@ -525,7 +550,97 @@ export async function activateSchoolYear(
   // Which year is active is the most cached read in the app, so this must clear immediately rather
   // than let open tabs keep the closed year for the rest of the TTL.
   invalidateReferenceCache(client);
-  return toSchoolYear(activated);
+  return { year: toSchoolYear(activated), carriedClasses };
+}
+
+/**
+ * Copies every class that is not archived from one year into the next, each linked to the class it
+ * came from, with the new year's Sundays on its calendar. Returns how many were carried.
+ *
+ * Name, category and capacity come along; workforce do not, since they are assigned fresh each year.
+ *
+ * Safe to run again. A class already carried is skipped, and a class the new year already holds
+ * under the same name and category — opened by hand, or by the setup script — is linked rather than
+ * duplicated. Sundays are added only where missing, so a run that stopped part way is completed.
+ */
+async function carryClassesForward(
+  client: Client,
+  fromYearId: Uuid,
+  toYearId: Uuid,
+): Promise<number> {
+  const [outgoingResult, incomingResult] = await Promise.all([
+    client
+      .from('classes')
+      .select('id, category_id, name, capacity')
+      .eq('school_year_id', fromYearId)
+      .eq('is_archived', false),
+    client
+      .from('classes')
+      .select('id, category_id, name, carried_from_class_id')
+      .eq('school_year_id', toYearId),
+  ]);
+
+  const outgoing = unwrap(outgoingResult, 'Loading the classes to carry over');
+  const incoming = unwrap(incomingResult, 'Loading the new year classes');
+
+  const carriedTo = new Map<Uuid, Uuid>();
+  const unlinked = new Map<string, Uuid>();
+  for (const row of incoming) {
+    if (row.carried_from_class_id === null) unlinked.set(`${row.category_id}:${row.name}`, row.id);
+    else carriedTo.set(row.carried_from_class_id, row.id);
+  }
+
+  const links: Array<{ id: Uuid; from: Uuid }> = [];
+  const inserts = outgoing.flatMap((cls) => {
+    if (carriedTo.has(cls.id)) return [];
+
+    const key = `${cls.category_id}:${cls.name}`;
+    const sameName = unlinked.get(key);
+    if (sameName !== undefined) {
+      unlinked.delete(key);
+      links.push({ id: sameName, from: cls.id });
+      return [];
+    }
+
+    return [
+      {
+        school_year_id: toYearId,
+        category_id: cls.category_id,
+        name: cls.name,
+        capacity: cls.capacity,
+        carried_from_class_id: cls.id,
+      },
+    ];
+  });
+
+  for (const link of links) {
+    unwrap(
+      await client
+        .from('classes')
+        .update({ carried_from_class_id: link.from })
+        .eq('id', link.id)
+        .select('id')
+        .single(),
+      'Linking a class to the one it continues',
+    );
+    carriedTo.set(link.from, link.id);
+  }
+
+  if (inserts.length > 0) {
+    const created = unwrap(
+      await client.from('classes').insert(inserts).select('id, carried_from_class_id'),
+      'Carrying the classes over',
+    );
+    for (const row of created) {
+      if (row.carried_from_class_id !== null) carriedTo.set(row.carried_from_class_id, row.id);
+    }
+  }
+
+  // Every carried class, including any a previous attempt created before it failed, so none is left
+  // without a calendar.
+  await generateSessionsFor(client, toYearId, [...carriedTo.values()]);
+
+  return links.length + inserts.length;
 }
 
 /**
@@ -544,14 +659,28 @@ export async function commitReshuffle(
   const existing = unwrap(
     await client
       .from('classes')
-      .select('id, name')
+      .select('id, name, is_archived')
       .eq('school_year_id', input.schoolYearId)
       .eq('category_id', input.categoryId),
     'Loading classes',
   );
 
-  const classId = new Map(existing.map((row) => [row.name, row.id]));
   const needed = [...new Set(input.placements.map((placement) => placement.className))];
+
+  // Refused here, before any enrolment ends, rather than by the database halfway through: an
+  // archived class takes nobody, and a plan naming one would otherwise leave students unplaced.
+  const archived = needed.filter((name) =>
+    existing.some((row) => row.name === name && row.is_archived),
+  );
+  if (archived.length > 0) {
+    throw new Error(
+      `${archived.join(', ')} ${archived.length === 1 ? 'is' : 'are'} archived. Unarchive ${
+        archived.length === 1 ? 'it' : 'them'
+      } on the Classes screen first, or plan fewer classes.`,
+    );
+  }
+
+  const classId = new Map(existing.map((row) => [row.name, row.id]));
   const missing = needed.filter((name) => !classId.has(name));
 
   if (missing.length > 0) {
@@ -614,7 +743,13 @@ export async function commitReshuffle(
   return { moved: rows.length };
 }
 
-/** Gives a newly created class the same Sundays every other class in the year already has. */
+/**
+ * Gives classes the same Sundays every other class in the year already has.
+ *
+ * A Sunday a class already holds is left alone, so this completes a calendar as well as creating
+ * one. Written a quarter at a time: carrying a whole school's classes over is a few thousand rows,
+ * and one request per quarter keeps each well inside what the API will take.
+ */
 async function generateSessionsFor(
   client: Client,
   schoolYearId: Uuid,
@@ -631,23 +766,26 @@ async function generateSessionsFor(
     'Loading quarters',
   );
 
-  const rows = quarters.flatMap((quarter) =>
-    quarterSundays(quarter.starts_on, quarter.lesson_count).flatMap((sunday, index) =>
+  for (const quarter of quarters) {
+    const rows = quarterSundays(quarter.starts_on, quarter.lesson_count).flatMap((sunday, index) =>
       classIds.map((id) => ({
         class_id: id,
         quarter_id: quarter.id,
         session_date: sunday,
         week_ordinal: index + 1,
       })),
-    ),
-  );
+    );
 
-  if (rows.length === 0) return;
+    if (rows.length === 0) continue;
 
-  unwrap(
-    await client.from('class_sessions').insert(rows).select('id'),
-    'Creating the Sunday calendar',
-  );
+    unwrap(
+      await client
+        .from('class_sessions')
+        .upsert(rows, { onConflict: 'class_id,session_date', ignoreDuplicates: true })
+        .select('id'),
+      'Creating the Sunday calendar',
+    );
+  }
 }
 
 export async function getAdminOverview(
@@ -1009,61 +1147,156 @@ export async function getSundayActivity(
     );
 }
 
+/**
+ * Students to deal into this year's classes in one category.
+ *
+ * Two kinds. Those enrolled in one of this year's classes now, for a reshuffle part way through the
+ * year. And those who finished last year in this category and have not been placed this year —
+ * the start-of-year case. Activating a year ends every enrolment, so without the second kind a new
+ * year would have nobody to reshuffle into the classes it carried over.
+ *
+ * A student who left, moved category or was archived is not picked up from last year: only an
+ * enrolment the year itself ended counts.
+ */
 export async function listReshuffleCandidates(
   client: Client,
   categoryId: Uuid,
   schoolYearId: Uuid,
 ): Promise<ReshuffleCandidateRow[]> {
-  const classes = unwrap(
-    await client
+  const year = unwrapMaybe(
+    await client.from('school_years').select('starts_on').eq('id', schoolYearId).maybeSingle(),
+    'Loading the school year',
+  );
+  if (year === null) return [];
+
+  const [classResult, previousResult] = await Promise.all([
+    client
       .from('classes')
       .select('id, name')
       .eq('category_id', categoryId)
       .eq('school_year_id', schoolYearId),
-    'Loading classes',
-  );
-  if (classes.length === 0) return [];
+    client
+      .from('school_years')
+      .select('id')
+      .lt('ends_on', year.starts_on)
+      .order('ends_on', { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
 
-  const classIds = classes.map((row) => row.id);
+  const classes = unwrap(classResult, 'Loading classes');
+  const previousYear = unwrapMaybe(previousResult, 'Loading last school year');
 
-  const enrolments = unwrap(
-    await client
-      .from('enrollments')
-      .select('class_id, students!inner(id, full_name, gender)')
-      .in('class_id', classIds)
-      .is('ended_on', null),
-    'Loading enrolment',
-  );
-  if (enrolments.length === 0) return [];
+  const previousClasses =
+    previousYear === null
+      ? []
+      : unwrap(
+          await client
+            .from('classes')
+            .select('id, name')
+            .eq('category_id', categoryId)
+            .eq('school_year_id', previousYear.id),
+          'Loading last year classes',
+        );
 
-  const studentIds = enrolments.map(
-    (row) => embedded<{ id: Uuid }>(row.students).id,
+  const [openResult, finishedResult] = await Promise.all([
+    classes.length === 0
+      ? Promise.resolve([])
+      : client
+          .from('enrollments')
+          .select('class_id, students!inner(id, full_name, gender)')
+          .in(
+            'class_id',
+            classes.map((row) => row.id),
+          )
+          .is('ended_on', null)
+          .then((result) => unwrap(result, 'Loading enrolment')),
+    previousClasses.length === 0
+      ? Promise.resolve([])
+      : client
+          .from('enrollments')
+          .select('class_id, ended_on, students!inner(id, full_name, gender, is_active)')
+          .in(
+            'class_id',
+            previousClasses.map((row) => row.id),
+          )
+          .eq('end_reason', 'year_ended')
+          .then((result) => unwrap(result, 'Loading last year enrolment')),
+  ]);
+
+  // Keyed by student, so someone in both lists is dealt once, from the class they are in now.
+  const candidates = new Map<Uuid, Omit<ReshuffleCandidateRow, 'attendedCount'>>();
+
+  for (const row of openResult) {
+    const student = embedded<{ id: Uuid; full_name: string; gender: 'male' | 'female' }>(
+      row.students,
+    );
+    candidates.set(student.id, {
+      studentId: student.id,
+      fullName: student.full_name,
+      gender: student.gender,
+      previousClassId: row.class_id,
+      previousClassName: classes.find((cls) => cls.id === row.class_id)?.name ?? null,
+    });
+  }
+
+  // Latest first, so a student reshuffled part way through last year is placed from the class they
+  // finished it in.
+  const finished = [...finishedResult].sort((a, b) =>
+    (b.ended_on ?? '').localeCompare(a.ended_on ?? ''),
   );
+  const finishedIds = finished.map((row) => embedded<{ id: Uuid }>(row.students).id);
+
+  // Anyone already enrolled somewhere this year, in any category, is not dealt in again.
+  const placed =
+    finishedIds.length === 0
+      ? new Set<Uuid>()
+      : new Set(
+          unwrap(
+            await client
+              .from('enrollments')
+              .select('student_id')
+              .eq('school_year_id', schoolYearId)
+              .is('ended_on', null)
+              .in('student_id', finishedIds),
+            'Checking who is placed already',
+          ).map((row) => row.student_id),
+        );
+
+  for (const row of finished) {
+    const student = embedded<{
+      id: Uuid;
+      full_name: string;
+      gender: 'male' | 'female';
+      is_active: boolean;
+    }>(row.students);
+    if (!student.is_active || placed.has(student.id) || candidates.has(student.id)) continue;
+
+    candidates.set(student.id, {
+      studentId: student.id,
+      fullName: student.full_name,
+      gender: student.gender,
+      previousClassId: row.class_id,
+      previousClassName: previousClasses.find((cls) => cls.id === row.class_id)?.name ?? null,
+    });
+  }
+
+  if (candidates.size === 0) return [];
 
   const attended = unwrap(
     await client
       .from('register_entries')
       .select('student_id')
-      .in('student_id', studentIds)
+      .in('student_id', [...candidates.keys()])
       .neq('attendance', 'absent'),
     'Counting attendance',
   );
 
-  return enrolments
-    .map<ReshuffleCandidateRow>((row) => {
-      const student = embedded<{ id: Uuid; full_name: string; gender: 'male' | 'female' }>(
-        row.students,
-      );
-
-      return {
-        studentId: student.id,
-        fullName: student.full_name,
-        gender: student.gender,
-        attendedCount: attended.filter((entry) => entry.student_id === student.id).length,
-        previousClassId: row.class_id,
-        previousClassName: classes.find((cls) => cls.id === row.class_id)?.name ?? null,
-      };
-    })
+  return [...candidates.values()]
+    .map<ReshuffleCandidateRow>((row) => ({
+      ...row,
+      attendedCount: attended.filter((entry) => entry.student_id === row.studentId).length,
+    }))
     .sort((a, b) => a.fullName.localeCompare(b.fullName));
 }
 
@@ -1074,7 +1307,7 @@ export async function getRegisterGrid(
   quarterId: Uuid,
   on: DateOnly,
 ): Promise<RegisterGrid> {
-  const [sessionResult, enrolmentResult] = await Promise.all([
+  const [sessionResult, enrolmentResult, quarterResult] = await Promise.all([
     client
       .from('class_sessions')
       .select('*')
@@ -1084,15 +1317,31 @@ export async function getRegisterGrid(
       .order('week_ordinal'),
     client
       .from('enrollments')
-      .select('students!inner(*)')
-      .eq('class_id', classId)
-      .is('ended_on', null),
+      .select('started_on, ended_on, students!inner(*)')
+      .eq('class_id', classId),
+    client.from('quarters').select('starts_on, ends_on').eq('id', quarterId).maybeSingle(),
   ]);
 
   const sessions = unwrap(sessionResult, 'Loading Sundays').map(toClassSession);
-  const students = unwrap(enrolmentResult, 'Loading the roster')
-    .map((row) => toStudent(embedded<Row<'students'>>(row.students)))
-    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const quarter = unwrapMaybe(quarterResult, 'Loading the quarter');
+
+  /*
+   * Everyone enrolled at any point in the quarter, not only those enrolled now. Every enrolment ends
+   * when its year closes, so "enrolled now" would show a past quarter as an empty class. A teacher
+   * still sees only their current students: the policy on `students` hides anyone who has left.
+   */
+  const byId = new Map<Uuid, Student>();
+  for (const row of unwrap(enrolmentResult, 'Loading the roster')) {
+    const overlaps =
+      quarter === null ||
+      (row.started_on <= quarter.ends_on &&
+        (row.ended_on === null || row.ended_on >= quarter.starts_on));
+    if (!overlaps) continue;
+
+    const student = toStudent(embedded<Row<'students'>>(row.students));
+    byId.set(student.id, student);
+  }
+  const students = [...byId.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
 
   const entries =
     sessions.length === 0
@@ -1734,4 +1983,282 @@ export async function createClass(
   invalidateReferenceCache(client);
 
   return toClass(row);
+}
+
+/** A class with the status of the year it belongs to, which decides what may still change. */
+async function loadClassWithYear(
+  client: Client,
+  classId: Uuid,
+): Promise<{ row: Row<'classes'>; yearStatus: SchoolYearStatus }> {
+  const row = unwrapMaybe(
+    await client
+      .from('classes')
+      .select('*, school_years!inner(status)')
+      .eq('id', classId)
+      .maybeSingle(),
+    'Loading the class',
+  );
+  if (row === null) throw new Error('That class could not be found.');
+
+  return {
+    row: embedded<Row<'classes'>>(row),
+    yearStatus: embedded<{ status: SchoolYearStatus }>(row.school_years).status,
+  };
+}
+
+/**
+ * Renames a class or changes its capacity.
+ *
+ * This year's classes only. A past year's class is the record of how that year ran, and renaming it
+ * would rewrite its reports; a rename made now applies from this year on.
+ */
+export async function updateClass(
+  client: Client,
+  classId: Uuid,
+  input: UpdateClassInput,
+): Promise<Class> {
+  const changes: { name?: string; capacity?: number } = {};
+
+  if (input.name !== undefined) {
+    const name = input.name.trim();
+    if (name === '') throw new Error('A class needs a name.');
+    changes.name = name;
+  }
+  if (input.capacity !== undefined) {
+    if (!Number.isInteger(input.capacity) || input.capacity <= 0) {
+      throw new Error('Capacity has to be a whole number above zero.');
+    }
+    changes.capacity = input.capacity;
+  }
+
+  const { row, yearStatus } = await loadClassWithYear(client, classId);
+  if (yearStatus !== 'active') {
+    throw new Error(
+      'Only a class in the current school year can be changed. Past years are kept as they ran.',
+    );
+  }
+  if (Object.keys(changes).length === 0) return toClass(row);
+
+  const updated = unwrap(
+    await client.from('classes').update(changes).eq('id', classId).select('*').single(),
+    'Saving the class',
+  );
+
+  invalidateReferenceCache(client);
+  return toClass(updated);
+}
+
+/**
+ * Archives a class, or brings an archived one back.
+ *
+ * Archiving is refused while students are enrolled: they are moved first, so nobody is left on a
+ * register that can no longer be marked. Workforce still assigned stay assigned, and see their class
+ * as archived until they are moved or it returns. The database enforces the same rule.
+ *
+ * Unarchiving a class archived this year simply reopens it. One archived in an earlier year is opened
+ * again in the active year, linked to the old one so its history follows it, with this year's Sundays
+ * on its calendar. Either way the class returned is the one now running.
+ */
+export async function setClassArchived(
+  client: Client,
+  classId: Uuid,
+  isArchived: boolean,
+): Promise<Class> {
+  const { row, yearStatus } = await loadClassWithYear(client, classId);
+
+  if (isArchived) {
+    if (row.is_archived) return toClass(row);
+    if (yearStatus !== 'active') {
+      throw new Error('Only a class in the current school year can be archived.');
+    }
+
+    // Counted here so the refusal can say how many, rather than relying on the database's wording.
+    const enrolled = unwrap(
+      await client.from('enrollments').select('id').eq('class_id', classId).is('ended_on', null),
+      'Checking the roster',
+    ).length;
+    if (enrolled > 0) {
+      throw new Error(
+        `Move the ${enrolled} ${enrolled === 1 ? 'student' : 'students'} in ${row.name} to another class before archiving it.`,
+      );
+    }
+
+    const archived = unwrap(
+      await client
+        .from('classes')
+        .update({ is_archived: true })
+        .eq('id', classId)
+        .select('*')
+        .single(),
+      'Archiving the class',
+    );
+    invalidateReferenceCache(client);
+    return toClass(archived);
+  }
+
+  if (!row.is_archived) return toClass(row);
+
+  if (yearStatus !== 'closed') {
+    const restored = unwrap(
+      await client
+        .from('classes')
+        .update({ is_archived: false })
+        .eq('id', classId)
+        .select('*')
+        .single(),
+      'Unarchiving the class',
+    );
+    invalidateReferenceCache(client);
+    return toClass(restored);
+  }
+
+  // Archived in an earlier year: it runs again in this one, as the next link in its history.
+  const successor = unwrapMaybe(
+    await client.from('classes').select('id').eq('carried_from_class_id', classId).maybeSingle(),
+    'Checking the class history',
+  );
+  if (successor !== null) throw new Error('This class already continues in a later year.');
+
+  const yearId = await requireActiveYearId(client);
+  const reopened = unwrap(
+    await client
+      .from('classes')
+      .insert({
+        school_year_id: yearId,
+        category_id: row.category_id,
+        name: row.name,
+        capacity: row.capacity,
+        carried_from_class_id: row.id,
+      })
+      .select('*')
+      .single(),
+    'Bringing the class back',
+  );
+
+  await generateSessionsFor(client, yearId, [reopened.id]);
+  invalidateReferenceCache(client);
+  return toClass(reopened);
+}
+
+/**
+ * Every class that is archived and has not run since, with the year it stopped in.
+ *
+ * A class archived one year and brought back in a later one is not listed: it is running again, and
+ * the archived row is only the record of the year it stopped.
+ */
+export async function listArchivedClasses(client: Client): Promise<ArchivedClassRow[]> {
+  const [archivedResult, continuedResult, years] = await Promise.all([
+    client.from('classes').select('*, categories!inner(*)').eq('is_archived', true),
+    client.from('classes').select('carried_from_class_id').not('carried_from_class_id', 'is', null),
+    listSchoolYears(client),
+  ]);
+
+  const continued = new Set(
+    unwrap(continuedResult, 'Loading the class history').map((row) => row.carried_from_class_id),
+  );
+  const yearById = new Map(years.map((year) => [year.id, year]));
+
+  return unwrap(archivedResult, 'Loading archived classes')
+    .flatMap<ArchivedClassRow>((row) => {
+      const schoolYear = yearById.get(row.school_year_id);
+      if (continued.has(row.id) || schoolYear === undefined) return [];
+
+      return [
+        {
+          class: toClass(row),
+          category: toCategory(embedded<Row<'categories'>>(row.categories)),
+          schoolYear,
+        },
+      ];
+    })
+    .sort(
+      (a, b) =>
+        a.category.displayOrder - b.category.displayOrder ||
+        a.class.name.localeCompare(b.class.name),
+    );
+}
+
+/**
+ * Every year a class ran, oldest first.
+ *
+ * Each year is its own row, joined to the one before by the carry-over link, so the chain is walked
+ * back to its first year and then forward to its last. A class only ever carries within its
+ * category, so that is the whole search.
+ */
+export async function listClassYears(client: Client, classId: Uuid): Promise<ClassYearLink[]> {
+  const start = unwrapMaybe(
+    await client.from('classes').select('category_id').eq('id', classId).maybeSingle(),
+    'Loading the class',
+  );
+  if (start === null) return [];
+
+  const [rowResult, years] = await Promise.all([
+    client
+      .from('classes')
+      .select('id, name, school_year_id, is_archived, carried_from_class_id')
+      .eq('category_id', start.category_id),
+    listSchoolYears(client),
+  ]);
+
+  const rows = unwrap(rowResult, 'Loading the class across years');
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const successorOf = new Map(
+    rows.flatMap((row) =>
+      row.carried_from_class_id === null ? [] : [[row.carried_from_class_id, row] as const],
+    ),
+  );
+
+  // The seen sets stop a damaged link from looping forever; the unique index already prevents forks.
+  let first = byId.get(classId);
+  const walkedBack = new Set<Uuid>();
+  while (first !== undefined && first.carried_from_class_id !== null && !walkedBack.has(first.id)) {
+    walkedBack.add(first.id);
+    const previous = byId.get(first.carried_from_class_id);
+    if (previous === undefined) break;
+    first = previous;
+  }
+
+  const chain: typeof rows = [];
+  const walkedForward = new Set<Uuid>();
+  for (let cursor = first; cursor !== undefined && !walkedForward.has(cursor.id); ) {
+    walkedForward.add(cursor.id);
+    chain.push(cursor);
+    cursor = successorOf.get(cursor.id);
+  }
+
+  const yearById = new Map(years.map((year) => [year.id, year]));
+
+  return chain.flatMap<ClassYearLink>((row) => {
+    const schoolYear = yearById.get(row.school_year_id);
+    return schoolYear === undefined
+      ? []
+      : [{ classId: row.id, className: row.name, schoolYear, isArchived: row.is_archived }];
+  });
+}
+
+/**
+ * Everyone ever enrolled in a class, with each enrolment.
+ *
+ * Includes those who have left, since a past year's class is nothing but people who have left: the
+ * year closed every enrolment in it.
+ */
+export async function listClassStudents(
+  client: Client,
+  classId: Uuid,
+): Promise<ClassStudentRow[]> {
+  const rows = unwrap(
+    await client
+      .from('enrollments')
+      .select('*, students!inner(*)')
+      .eq('class_id', classId)
+      .order('started_on'),
+    'Loading the class roster',
+  );
+
+  return rows
+    .map((row) => ({
+      student: toStudent(embedded<Row<'students'>>(row.students)),
+      enrollment: toEnrollment(embedded<Row<'enrollments'>>(row)),
+    }))
+    .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
 }

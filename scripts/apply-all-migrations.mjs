@@ -10,8 +10,8 @@
  * stops at the first failure, so a broken migration cannot be followed by ones that depend on it.
  *
  * Each file runs in its own transaction rather than one transaction for the lot: `alter type ... add
- * value` cannot run in the same transaction that later uses the new value, which is why 0009 and
- * 0010 are separate files at all. One transaction around everything would reintroduce that problem.
+ * value` cannot run in the same transaction that later uses the new value, which is why 0010 and
+ * 0011 are separate files at all. One transaction around everything would reintroduce that problem.
  *
  * Refuses to run against a database that already has tables unless `--force` is given. Re-running
  * these on a populated database is mostly harmless — they are written with `if not exists` and

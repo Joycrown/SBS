@@ -28,6 +28,10 @@ export function ReshuffleScreen() {
   const [categories, setCategories] = useState<Category[] | null>(null);
   const [categoryId, setCategoryId] = useState('');
   const [candidates, setCandidates] = useState<ReshuffleCandidateRow[]>([]);
+  // This year's classes in the category: the running ones receive students first, and the archived
+  // ones' names are kept out of any new class the plan adds.
+  const [classNames, setClassNames] = useState<string[]>([]);
+  const [takenNames, setTakenNames] = useState<string[]>([]);
   const [classCount, setClassCount] = useState('4');
   const [perClass, setPerClass] = useState('13');
   const [seed, setSeed] = useState(1);
@@ -49,9 +53,23 @@ export function ReshuffleScreen() {
         const active = nextCategoryId ?? (categoryId === '' ? categoryRows[0]?.id : categoryId);
         if (active === undefined) throw new Error('No categories defined');
 
+        const [candidateRows, classRows] = await Promise.all([
+          repository.listReshuffleCandidates(active, year.id),
+          repository.listClasses(year.id, active, { includeArchived: true }),
+        ]);
+        const running = classRows
+          .filter((entry) => !entry.class.isArchived)
+          .map((entry) => entry.class.name);
+
         setCategories(categoryRows);
         setCategoryId(active);
-        setCandidates(await repository.listReshuffleCandidates(active, year.id));
+        setCandidates(candidateRows);
+        setClassNames(running);
+        setTakenNames(
+          classRows.filter((entry) => entry.class.isArchived).map((entry) => entry.class.name),
+        );
+        // One class per class the year carried over, so the common case needs no counting.
+        setClassCount(String(Math.max(1, running.length)));
         // A new intake invalidates any preview built from the old one.
         setPlan(null);
       } catch (error) {
@@ -129,9 +147,13 @@ export function ReshuffleScreen() {
         studentsPerClass: Math.max(1, Number(perClass) || 1),
         categoryName: category.name,
         seed: nextSeed,
+        classNames,
+        takenNames,
       }),
     );
   }
+
+  const requested = Math.max(1, Number(classCount) || 1);
 
   return (
     <div className="space-y-3">
@@ -185,6 +207,17 @@ export function ReshuffleScreen() {
           <p className="text-xs text-slate-500">
             Students are balanced on gender and last year&apos;s attendance. Landing back in the
             same class is allowed.
+          </p>
+          <p className="text-xs text-slate-500">
+            {classNames.length === 0
+              ? 'This category has no classes this year yet, so the ones you ask for are created.'
+              : `They go into this year's classes first: ${classNames.join(', ')}.${
+                  requested > classNames.length
+                    ? ` ${requested - classNames.length} more will be added.`
+                    : requested < classNames.length
+                      ? ` ${classNames.slice(requested).join(', ')} will get nobody.`
+                      : ''
+                }`}
           </p>
 
           <div className="flex flex-wrap gap-2">

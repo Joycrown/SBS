@@ -69,6 +69,8 @@ export function toClass(row: Row<'classes'>): Class {
     capacity: row.capacity,
     isArchived: row.is_archived,
     createdAt: row.created_at,
+    // Absent rather than null on a database without 0025, so the app still loads before it is applied.
+    carriedFromClassId: row.carried_from_class_id ?? null,
   };
 }
 

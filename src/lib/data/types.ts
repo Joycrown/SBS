@@ -10,7 +10,12 @@ export type PrepAttendanceSource = 'manual' | 'self_checkin' | 'webhook' | 'auto
 export type PassRequestStatus = 'requested' | 'granted' | 'consumed' | 'expired';
 export type Gender = 'male' | 'female';
 export type SchoolYearStatus = 'draft' | 'active' | 'closed';
-export type EnrollmentEndReason = 'year_ended' | 'moved_category' | 'left_school' | 'removed';
+export type EnrollmentEndReason =
+  | 'year_ended'
+  | 'moved_category'
+  | 'moved_class'
+  | 'left_school'
+  | 'removed';
 export type InvitationStatus = 'pending' | 'claimed' | 'expired' | 'revoked';
 export type AuditAction = 'insert' | 'update' | 'delete';
 
@@ -83,8 +88,11 @@ export interface Class {
   categoryId: Uuid;
   name: string;
   capacity: number;
+  /** Archived classes keep their records, are not carried into the next year, and take nobody new. */
   isArchived: boolean;
   createdAt: Timestamp;
+  /** Last year's class this one was carried over from, or null for a class opened fresh. */
+  carriedFromClassId: Uuid | null;
 }
 
 export interface ClassAssignment {

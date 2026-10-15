@@ -162,5 +162,5 @@ create trigger visitor_attendance_live_pulse_update
   when (old.attendance is distinct from new.attendance)
   execute function pulse_live_attendance();
 
--- See 0016_pass_requests_realtime.sql: an unpublished table subscribes happily and never speaks.
+-- See 0019_pass_requests_realtime.sql: an unpublished table subscribes happily and never speaks.
 alter publication supabase_realtime add table live_attendance_pulse;

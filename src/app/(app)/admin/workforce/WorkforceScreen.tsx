@@ -19,11 +19,14 @@ import { getRepository } from '@/lib/data/provider';
 import { describeSendGap, sendInvitations } from '@/lib/email/client';
 import { activateWorkers } from '@/lib/auth/activate';
 import { surnamePassword } from '@/lib/domain/credentials';
-import { loadFailureMessage } from '@/lib/utils/errorMessage';
-import type { WorkforceRow } from '@/lib/data/repository';
+import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
+import type { InvitationRow, WorkforceRow } from '@/lib/data/repository';
 import { cn } from '@/lib/utils/cn';
 import { AttendanceMarking } from './AttendanceMarking';
+import { ChangeEmailModal, targetForInvitation, type ChangeEmailTarget } from './ChangeEmailModal';
+import { InvitationList } from './InvitationList';
 import { NewWorkerModal } from './NewWorkerModal';
+import { resendInvitation } from './resendInvitation';
 import { useAttendanceDay } from './useAttendanceDay';
 import { WorkerDetailCard } from './WorkerDetailCard';
 
@@ -39,6 +42,8 @@ export function WorkforceScreen() {
   const [tickedIds, setTickedIds] = useState<string[]>([]);
   const [isAdding, setAdding] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [invitations, setInvitations] = useState<InvitationRow[]>([]);
+  const [emailTarget, setEmailTarget] = useState<ChangeEmailTarget | null>(null);
 
   /*
    * The year comes from the shell rather than being fetched and then held in state.
@@ -59,7 +64,14 @@ export function WorkforceScreen() {
     try {
       if (schoolYearId === '') throw new Error('No active school year');
 
-      setRows(await repository.listWorkforceRows(schoolYearId));
+      // Invitations alongside the roster. A failure there costs only the list below, never the
+      // roster itself.
+      const [roster, invited] = await Promise.all([
+        repository.listWorkforceRows(schoolYearId),
+        repository.listInvitations().catch(() => [] as InvitationRow[]),
+      ]);
+      setRows(roster);
+      setInvitations(invited);
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'the workforce'));
     }
@@ -145,6 +157,7 @@ export function WorkforceScreen() {
             await repository.setAlwaysRemote(selected.profile.id, isAlwaysRemote);
             await load();
           }}
+          onAccountChanged={load}
         />
       )}
 
@@ -243,6 +256,28 @@ export function WorkforceScreen() {
           </ul>
         )}
       </Card>
+
+      {/* Below the roster: it is follow-up work for the people who have not got in yet, not the
+          first thing anyone opens this screen for. */}
+      <InvitationList
+        rows={invitations}
+        onChangeEmail={(row) => setEmailTarget(targetForInvitation(row))}
+        onResend={async (row) => {
+          try {
+            const outcome = await resendInvitation(repository, targetForInvitation(row));
+            notify(outcome.tone, outcome.message);
+            await load();
+          } catch (error) {
+            notify('error', saveFailureMessage(error, 'resend that invitation'));
+          }
+        }}
+      />
+
+      <ChangeEmailModal
+        target={emailTarget}
+        onClose={() => setEmailTarget(null)}
+        onSaved={load}
+      />
 
       <NewWorkerModal
         isOpen={isAdding}

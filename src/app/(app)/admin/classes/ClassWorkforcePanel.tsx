@@ -22,6 +22,11 @@ import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage
 export interface ClassWorkforcePanelProps {
   classId: Uuid;
   className?: string;
+  /**
+   * Nobody may be assigned to an archived class. Those still assigned are listed so they can be
+   * removed, or moved by assigning them to another class.
+   */
+  isArchived?: boolean;
 }
 
 interface Loaded {
@@ -37,7 +42,11 @@ interface Loaded {
  * rather than hidden — an administrator filling a class needs to see who is available and at what
  * cost to another class.
  */
-export function ClassWorkforcePanel({ classId, className }: ClassWorkforcePanelProps) {
+export function ClassWorkforcePanel({
+  classId,
+  className,
+  isArchived = false,
+}: ClassWorkforcePanelProps) {
   const repository = useMemo(() => getRepository(), []);
   const { notify } = useToast();
 
@@ -134,16 +143,27 @@ export function ClassWorkforcePanel({ classId, className }: ClassWorkforcePanelP
         title="Workforce"
         subtitle={
           state.assigned.length === 0
-            ? 'Nobody assigned to this class yet'
+            ? isArchived
+              ? 'Nobody is assigned'
+              : 'Nobody assigned to this class yet'
             : `${state.assigned.length} assigned`
         }
         action={
-          <Button size="sm" variant="outline" onClick={() => setAdding((current) => !current)}>
-            <UserPlus aria-hidden className="h-3.5 w-3.5" />
-            Assign
-          </Button>
+          isArchived ? undefined : (
+            <Button size="sm" variant="outline" onClick={() => setAdding((current) => !current)}>
+              <UserPlus aria-hidden className="h-3.5 w-3.5" />
+              Assign
+            </Button>
+          )
         }
       />
+
+      {isArchived && state.assigned.length > 0 ? (
+        <p className="border-t border-slate-100 bg-warning-subtle px-4 py-2.5 text-xs text-amber-800">
+          This class is archived, so its screens are greyed out for the people below. Assign them to
+          another class from the Workforce screen, or remove them here.
+        </p>
+      ) : null}
 
       {state.assigned.length === 0 ? null : (
         <ul className="divide-y divide-slate-100 border-t border-slate-100">
@@ -176,7 +196,7 @@ export function ClassWorkforcePanel({ classId, className }: ClassWorkforcePanelP
         </ul>
       )}
 
-      {isAdding ? (
+      {isAdding && !isArchived ? (
         <div className="space-y-3 border-t border-slate-100 p-4">
           <SearchInput value={search} onChange={setSearch} placeholder="Search workforce" />
 
@@ -219,7 +239,7 @@ export function ClassWorkforcePanel({ classId, className }: ClassWorkforcePanelP
         </div>
       ) : null}
 
-      {state.assigned.length === 0 && !isAdding ? (
+      {state.assigned.length === 0 && !isAdding && !isArchived ? (
         <div className="flex items-center gap-2.5 border-t border-slate-100 px-4 py-4">
           <Users aria-hidden className="h-4 w-4 shrink-0 text-slate-300" />
           <p className="text-sm text-slate-500">

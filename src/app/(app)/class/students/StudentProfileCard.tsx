@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ClipboardList, Pencil, UserMinus } from 'lucide-react';
+import { ArrowRightLeft, ClipboardList, Pencil, UserMinus } from 'lucide-react';
 import {
   Avatar,
   Badge,
@@ -45,6 +45,11 @@ export interface StudentProfileCardProps {
   onSave: (input: UpdateStudentInput) => Promise<void>;
   onRemove: () => void;
   /**
+   * Set by Super Admin surfaces to move the student into another class. Omitted for class workforce,
+   * who see only their own class and so have nowhere to move anyone.
+   */
+  onMove?: () => void;
+  /**
    * Set by Super Admin surfaces to link on to the full profile, where any Sunday's register entry
    * can be corrected. Omitted for class workforce, who have no such route.
    */
@@ -61,6 +66,7 @@ export function StudentProfileCard({
   attendedCount,
   onSave,
   onRemove,
+  onMove,
   fullProfileHref,
 }: StudentProfileCardProps) {
   const [isEditing, setEditing] = useState(false);
@@ -315,6 +321,12 @@ export function StudentProfileCard({
                 <ClipboardList aria-hidden className="h-4 w-4" />
                 Open full profile &amp; register history
               </Link>
+            )}
+            {onMove === undefined ? null : (
+              <Button variant="outline" fullWidth onClick={onMove}>
+                <ArrowRightLeft aria-hidden className="h-4 w-4" />
+                Move to another class
+              </Button>
             )}
             <Button variant="danger" fullWidth onClick={onRemove}>
               <UserMinus aria-hidden className="h-4 w-4" />
