@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { serverClient, serviceClient } from '@/lib/supabase/clients';
 import type { Client } from '@/lib/supabase/typed';
 import { getSessionUser } from '@/lib/data/supabase/core';
-import { sendEmail } from '@/lib/email/send';
+import { sendEmails } from '@/lib/email/send';
 import { accountReadyEmail } from '@/lib/email/transactional';
 
 /**
@@ -53,20 +53,22 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: 'Those records could not be read.' }, { status: 500 });
   }
 
-  const results = await Promise.all(
-    data.map(async (profile) => {
-      const outcome = await sendEmail(
-        accountReadyEmail({
-          to: profile.email,
-          fullName: profile.full_name,
-          surname: profile.surname,
-          phone: profile.phone,
-        }),
-      );
-
-      return { email: profile.email, ...outcome };
-    }),
+  // One batch rather than one request each: an import of 37 sent them all at once, and Resend's
+  // limit of 10 a second refused 27 of them.
+  const outcomes = await sendEmails(
+    data.map((profile) =>
+      accountReadyEmail({
+        to: profile.email,
+        fullName: profile.full_name,
+        surname: profile.surname,
+        phone: profile.phone,
+      }),
+    ),
   );
+  const results = data.map((profile, index) => ({
+    email: profile.email,
+    ...(outcomes[index] ?? { status: 'failed' as const, reason: 'No outcome returned' }),
+  }));
 
   return Response.json({
     sent: results.filter((row) => row.status === 'sent').length,

@@ -26,7 +26,7 @@ import { AttendanceMarking } from './AttendanceMarking';
 import { ChangeEmailModal, targetForInvitation, type ChangeEmailTarget } from './ChangeEmailModal';
 import { InvitationList } from './InvitationList';
 import { NewWorkerModal } from './NewWorkerModal';
-import { resendInvitation } from './resendInvitation';
+import { resendInvitation, resendInvitations } from './resendInvitation';
 import { useAttendanceDay } from './useAttendanceDay';
 import { WorkerDetailCard } from './WorkerDetailCard';
 
@@ -264,6 +264,18 @@ export function WorkforceScreen() {
       <InvitationList
         rows={invitations}
         onChangeEmail={(row) => setEmailTarget(targetForInvitation(row))}
+        onResendAll={async (outstanding) => {
+          try {
+            const outcome = await resendInvitations(
+              repository,
+              outstanding.map(targetForInvitation),
+            );
+            notify(outcome.tone, outcome.message);
+            await load();
+          } catch (error) {
+            notify('error', saveFailureMessage(error, 'resend those invitations'));
+          }
+        }}
         onResend={async (row) => {
           try {
             const outcome = await resendInvitation(repository, targetForInvitation(row));

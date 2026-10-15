@@ -31,7 +31,7 @@ import { describeSendGap, sendInvitations } from '@/lib/email/client';
 import { activateWorkers, describeActivation, type ActivationResult } from '@/lib/auth/activate';
 import { ChangeEmailModal, targetForInvitation, type ChangeEmailTarget } from '../ChangeEmailModal';
 import { InvitationList } from '../InvitationList';
-import { resendInvitation } from '../resendInvitation';
+import { resendInvitation, resendInvitations } from '../resendInvitation';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { InvitationRow } from '@/lib/data/repository';
 import type { Profile } from '@/lib/data/types';
@@ -135,6 +135,18 @@ export function WorkerImportScreen() {
       <InvitationList
         rows={invitations}
         onResend={resend}
+        onResendAll={async (outstanding) => {
+          try {
+            const outcome = await resendInvitations(
+              repository,
+              outstanding.map(targetForInvitation),
+            );
+            notify(outcome.tone, outcome.message);
+            await loadInvitations();
+          } catch (error) {
+            notify('error', saveFailureMessage(error, 'resend those invitations'));
+          }
+        }}
         onChangeEmail={(row) => setEmailTarget(targetForInvitation(row))}
       />
       <ChangeEmailModal
