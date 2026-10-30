@@ -76,15 +76,14 @@ describe('checkPassword', () => {
 
 describe('isValidPassword', () => {
   /*
-   * A digit is deliberately no longer required, and the minimum is three.
-   *
-   * A new worker's starting password is their surname, which is letters only and often short, so a
-   * stricter rule would reject the very password the app generates.
+   * A digit is deliberately not required: a starting password is a surname, which is letters only.
+   * Six characters, because that is what Supabase Auth refuses below on production.
    */
-  it('requires three characters including a letter', () => {
+  it('requires six characters including a letter', () => {
     expect(isValidPassword('Sbs2026pass')).toBe(true);
     expect(isValidPassword('Adeyemi')).toBe(true);
-    expect(isValidPassword('Ada')).toBe(true);
+    expect(isValidPassword('AleAle')).toBe(true);
+    expect(isValidPassword('Imani')).toBe(false);
     expect(isValidPassword('ab')).toBe(false);
     expect(isValidPassword('12345678')).toBe(false);
   });
@@ -101,12 +100,23 @@ describe('surnamePassword', () => {
   it('uses the surname as entered, capitalisation and all', () => {
     expect(surnamePassword('Adeyemi')).toBe('Adeyemi');
     expect(surnamePassword('  Danjuma  ')).toBe('Danjuma');
-    expect(surnamePassword('eze')).toBe('eze');
+    expect(surnamePassword('Olaifa')).toBe('Olaifa');
+  });
+
+  it('writes a short surname again until it is long enough for Supabase', () => {
+    expect(surnamePassword('Ale')).toBe('AleAle');
+    expect(surnamePassword('Imani')).toBe('ImaniImani');
+    expect(surnamePassword('eze')).toBe('ezeeze');
+    expect(surnamePassword('Li')).toBe('LiLiLi');
+  });
+
+  it('only ever produces a password the sign-in will accept', () => {
+    for (const surname of ['O', 'Li', 'Ige', 'Awe', 'Oyeto', 'Asake', 'Gideon']) {
+      expect(isValidPassword(surnamePassword(surname) ?? '')).toBe(true);
+    }
   });
 
   it('refuses anything unusable as a password', () => {
-    // Shorter than the minimum, so signing in with it would be refused anyway.
-    expect(surnamePassword('Ad')).toBeNull();
     expect(surnamePassword('')).toBeNull();
     expect(surnamePassword('   ')).toBeNull();
     expect(surnamePassword(null)).toBeNull();

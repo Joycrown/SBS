@@ -177,8 +177,9 @@ export function WorkerImportScreen() {
                   {activation.activated} can sign in straight away
                 </p>
                 <p className="mt-1 text-sm text-slate-600">
-                  Their password is their surname, as it appears on the roster. Tell them to change
-                  it after their first sign-in.
+                  Their password is their surname, as it appears on the roster — written twice if
+                  it is shorter than six letters, so Ale becomes AleAle. Tell them to change it after
+                  their first sign-in.
                 </p>
                 {describeActivation(activation) === null ? null : (
                   <p className="mt-1.5 text-xs text-slate-500">{describeActivation(activation)}</p>

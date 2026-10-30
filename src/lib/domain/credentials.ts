@@ -1,12 +1,12 @@
 /*
- * Lowered from 8 to accommodate a surname as a new worker's starting password.
+ * Matches Supabase Auth's own minimum on production, which is its default of six.
  *
- * A deliberate trade: it applies to every password anyone chooses, not only the generated ones, so
- * a worker may now keep a three-letter password indefinitely. Accepted because the church wants
- * accounts usable the moment they are created, told to people verbally, without waiting on email.
- * Supabase enforces nothing stricter, so this value is the only floor.
+ * It was briefly three, so that any surname could be used as-is as a starting password. Production
+ * kept Supabase's six, and every worker with a surname under six letters was refused a sign-in. So
+ * the floor is six again, and a short surname is repeated to reach it instead — see
+ * `surnamePassword`. A lower number here would only let people choose passwords Supabase refuses.
  */
-export const MIN_PASSWORD_LENGTH = 3;
+export const MIN_PASSWORD_LENGTH = 6;
 
 /** Nigerian mobile numbers: 11 digits starting 070, 080, 081, 090 or 091. */
 const LOCAL_PATTERN = /^0[789][01]\d{8}$/;
@@ -80,14 +80,24 @@ export function isValidPassword(value: string): boolean {
  * Capitalisation is kept as entered: the worker is told this verbally and will type it as it appears
  * on the roster.
  *
- * Returns null when there is nothing usable — blank, shorter than the minimum, or holding no letter.
- * Callers fall back to the emailed invitation rather than setting a password nobody could be told.
+ * A surname shorter than the minimum is written again until it reaches it: Ale becomes AleAle, and
+ * Imani becomes ImaniImani. One rule anyone can be told, rather than a padding they would have to
+ * be given.
+ *
+ * Returns null when there is nothing usable — blank, or holding no letter. Callers fall back to the
+ * emailed invitation rather than setting a password nobody could be told.
  */
 export function surnamePassword(surname: string | null | undefined): string | null {
   const trimmed = surname?.trim() ?? '';
 
-  if (trimmed.length < MIN_PASSWORD_LENGTH) return null;
-  return /[a-zA-Z]/.test(trimmed) ? trimmed : null;
+  if (trimmed === '' || !/[a-zA-Z]/.test(trimmed)) return null;
+  return trimmed.repeat(surnameRepeats(trimmed));
+}
+
+/** How many times a surname is written to make its starting password: once, unless it is short. */
+export function surnameRepeats(surname: string): number {
+  const length = surname.trim().length;
+  return length === 0 ? 0 : Math.ceil(MIN_PASSWORD_LENGTH / length);
 }
 
 /**

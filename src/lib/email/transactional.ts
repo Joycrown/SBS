@@ -1,3 +1,4 @@
+import { surnameRepeats } from '@/lib/domain/credentials';
 import { prepJoinUrl, signInUrl } from './config';
 import { compose } from './layout';
 import type { EmailMessage } from './send';
@@ -40,13 +41,28 @@ export function accountReadyEmail(input: WorkerRecipient & { phone: string }): E
       salutation(input),
       'Welcome to the Sunday Bible School workforce. We are glad to have you serving with us.',
       'Your SBS Portal account is now ready.',
-      `You will sign in with the phone number registered for you on the workforce roster, <strong>${escapeHtml(input.phone)}</strong>. Your password is the surname recorded on that roster.`,
+      `You will sign in with the phone number registered for you on the workforce roster, <strong>${escapeHtml(input.phone)}</strong>. ${passwordSentence(input.surname)}`,
       'After you sign in, please change your password from <strong>Your account</strong>.',
       'If you have trouble signing in, the SBS administrator can help you confirm the surname currently attached to your record.',
       'Thank you for making yourself available to serve. May God strengthen you as you serve His people.',
     ],
     action: { label: 'Sign in', href: signInUrl() },
   });
+}
+
+/**
+ * How their starting password is described — still without printing it.
+ *
+ * A surname shorter than six letters is written again until it is long enough, so those workers are
+ * told the rule as well. The example is a stand-in, not their own surname, for the reason above.
+ */
+function passwordSentence(surname: string | null | undefined): string {
+  const times = surnameRepeats(surname ?? '');
+  if (times <= 1) return 'Your password is the surname recorded on that roster.';
+
+  const written = times === 2 ? 'twice' : times === 3 ? 'three times' : `${times} times`;
+  const example = times === 2 ? 'Ade becomes AdeAde' : 'Li becomes LiLiLi';
+  return `Your password is the surname recorded on that roster, written ${written} with no space between, because a password must be at least six letters long — for example, ${example}.`;
 }
 
 /**
