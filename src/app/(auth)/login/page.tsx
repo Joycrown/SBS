@@ -16,8 +16,8 @@ export default function LoginPage() {
       description="Sunday Bible School records"
       footer={
         <>
-          New to the workforce? Your password is your surname. If it does not work, ask the Sunday
-          Bible School administrator.
+          New to the workforce? Your password is your surname — written twice if it is shorter than
+          six letters. If it does not work, ask the Sunday Bible School administrator.
         </>
       }
     >

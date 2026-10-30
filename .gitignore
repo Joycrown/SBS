@@ -39,6 +39,9 @@ yarn-error.log*
 # netlify
 .netlify
 
+# workforce how-to videos, rendered by scripts/record-tutorials.mjs
+/tutorials/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

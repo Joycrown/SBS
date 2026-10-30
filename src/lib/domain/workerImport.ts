@@ -429,7 +429,7 @@ export const WORKER_COLUMN_NOTES: ReadonlyArray<readonly [WorkerColumn, string]>
   ['full_name', 'Required. As it should appear on the roster.'],
   [
     'surname',
-    'Optional. Their starting password, so they can sign in before the invitation arrives. Left blank, the last word of the full name is used — fill it in when the name is written surname first.',
+    'Optional. Their starting password, so they can sign in before the invitation arrives. A surname shorter than six letters is written twice, so Ale becomes AleAle. Left blank, the last word of the full name is used — fill it in when the name is written surname first.',
   ],
   [
     'phone',
