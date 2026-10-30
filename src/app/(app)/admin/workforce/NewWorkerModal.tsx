@@ -190,7 +190,7 @@ export function NewWorkerModal({ isOpen, onClose, onCreate }: NewWorkerModalProp
           hint={
             surnamePassword(draft.surname) === null
               ? 'Leave blank to send an invitation instead of setting a password'
-              : `Their password will be "${draft.surname.trim()}" — tell them to change it after signing in`
+              : `Their password will be "${surnamePassword(draft.surname) ?? ''}" — tell them to change it after signing in`
           }
         >
           <Input
