@@ -2,7 +2,8 @@ import { today as lagosToday } from '@/lib/domain/clock';
 import { MAX_CLASSWORK, MAX_PARTICIPATION } from '@/lib/domain/scoring';
 import type { DateOnly, Profile, Uuid } from '@/lib/data/types';
 import type { WorkerPrepStanding } from '@/lib/data/repository';
-import { unwrap, unwrapMaybe, type Client } from '@/lib/supabase/typed';
+import type { PostgrestError } from '@supabase/supabase-js';
+import { RepositoryError, unwrap, unwrapMaybe, type Client } from '@/lib/supabase/typed';
 
 /** DECISIONS.md: the conversion call to action appears on a visitor's third visit. */
 export const CONVERSION_THRESHOLD = 3;
@@ -58,14 +59,41 @@ export function today(): DateOnly {
  */
 const REFERENCE_TTL_MS = 10_000;
 
+/**
+ * How long a `serveStale` read may answer from an expired entry while a fresh copy loads behind it.
+ *
+ * Ten seconds alone meant the cache only ever helped the screen that seeded it: anyone who spent
+ * longer than that on a page paid for the year and then the quarters again — two serial round trips
+ * before the next screen could ask for anything of its own. Those rows change a few times a year,
+ * and the shell holds the year for the whole tab anyway, so answering from the last copy and
+ * refreshing behind it costs nothing anyone can see. Past this, the copy is old enough to wait for.
+ */
+const STALE_TTL_MS = 30 * 60_000;
+
 interface CacheEntry {
   value: Promise<unknown>;
   storedAt: number;
+  /** Set while a fresh copy loads behind a stale one, so a burst of reads starts one refresh. */
+  isRefreshing?: boolean;
 }
 
 const referenceCaches = new WeakMap<object, Map<string, CacheEntry>>();
 
-export function cachedRead<T>(client: Client, key: string, read: () => Promise<T>): Promise<T> {
+export interface CachedReadOptions {
+  /**
+   * Answer from an expired entry, up to `STALE_TTL_MS` old, while refreshing it in the background.
+   * Only for rows that change rarely and whose writes call `invalidateReferenceCache`, so a change
+   * made in this tab is never served stale.
+   */
+  serveStale?: boolean;
+}
+
+export function cachedRead<T>(
+  client: Client,
+  key: string,
+  read: () => Promise<T>,
+  options: CachedReadOptions = {},
+): Promise<T> {
   let cache = referenceCaches.get(client);
   if (cache === undefined) {
     cache = new Map();
@@ -74,7 +102,28 @@ export function cachedRead<T>(client: Client, key: string, read: () => Promise<T
   const entries = cache;
 
   const existing = entries.get(key);
-  if (existing !== undefined && Date.now() - existing.storedAt < REFERENCE_TTL_MS) {
+  const age = existing === undefined ? Infinity : Date.now() - existing.storedAt;
+
+  if (existing !== undefined && age < REFERENCE_TTL_MS) {
+    return existing.value as Promise<T>;
+  }
+
+  if (existing !== undefined && options.serveStale === true && age < STALE_TTL_MS) {
+    if (existing.isRefreshing !== true) {
+      existing.isRefreshing = true;
+      read().then(
+        (value) => {
+          // Unless an invalidation or a seed has replaced the entry meanwhile: that one is newer.
+          if (entries.get(key) === existing) {
+            entries.set(key, { value: Promise.resolve(value), storedAt: Date.now() });
+          }
+        },
+        () => {
+          // Kept as it was: a failed refresh is not a reason to throw away a copy that still works.
+          existing.isRefreshing = false;
+        },
+      );
+    }
     return existing.value as Promise<T>;
   }
 
@@ -140,6 +189,18 @@ export function actingProfileId(client: Client): Promise<Uuid | null> {
   return resolved;
 }
 
+/**
+ * Files the acting profile's id, which the session bootstrap has already resolved.
+ *
+ * Without this the first save a person makes — the first mark on a Sunday register — waits on two
+ * extra serial round trips first: `auth.getUser`, which goes to the auth server, and then the
+ * profile lookup, both only to learn an id the shell already holds. Re-seeded on every bootstrap, so
+ * someone signing in after another person on the same tab is recorded as themselves.
+ */
+export function seedActingProfileId(client: Client, profileId: Uuid): void {
+  actingProfiles.set(client, Promise.resolve(profileId));
+}
+
 export async function requireActingProfileId(client: Client): Promise<Uuid> {
   const id = await actingProfileId(client);
   if (id === null) throw new Error('You must be signed in to make that change.');
@@ -167,65 +228,97 @@ export async function prepStanding(
   profile: Pick<Profile, 'id' | 'isAlwaysRemote'>,
   schoolYearId: Uuid,
 ): Promise<WorkerPrepStanding> {
+  // Exempt needs nothing read.
+  if (profile.isAlwaysRemote) return standingFrom(profile, { allowance: 0, consumed: [] });
+
+  return standingFrom(profile, await standingInputs(client, schoolYearId, profile.id));
+}
+
+/** What a standing is worked out from: the year's allowance, and the passes that spent it. */
+export interface StandingInputs {
+  allowance: number;
+  consumed: ReadonlyArray<{ profile_id: Uuid }>;
+}
+
+/**
+ * The reads behind a standing, in one round trip.
+ *
+ * Separate from the calculation so a caller can start them before it knows whose standings it
+ * needs — the Workforce roster sends them alongside the query for the workforce itself, instead of
+ * waiting for that list to come back first. Narrowed to one person when `profileId` is given.
+ */
+export async function standingInputs(
+  client: Client,
+  schoolYearId: Uuid,
+  profileId?: Uuid,
+): Promise<StandingInputs> {
+  let passes = consumedPasses(client, schoolYearId);
+  if (profileId !== undefined) passes = passes.eq('profile_id', profileId);
+
+  const [allowance, consumed] = await Promise.all([
+    yearAllowance(client, schoolYearId),
+    passes,
+  ]);
+
+  return { allowance, consumed: unwrap(consumed, 'Counting passes used') };
+}
+
+/** One worker's standing, from inputs already read. */
+export function standingFrom(
+  profile: Pick<Profile, 'id' | 'isAlwaysRemote'>,
+  inputs: StandingInputs,
+): WorkerPrepStanding {
   if (profile.isAlwaysRemote) {
     return { profileId: profile.id, allowance: 0, used: 0, remaining: 0, isExempt: true };
   }
 
-  const { allowance, spendable } = await passContext(client, schoolYearId);
-
-  if (spendable.length === 0) {
-    return { profileId: profile.id, allowance, used: 0, remaining: allowance, isExempt: false };
-  }
-
-  const used = unwrap(
-    await client
-      .from('pass_requests')
-      .select('id')
-      .eq('profile_id', profile.id)
-      .eq('consumed_allowance', true)
-      .in('prep_session_id', spendable),
-    'Counting passes used',
-  ).length;
+  const used = inputs.consumed.filter((row) => row.profile_id === profile.id).length;
 
   return {
     profileId: profile.id,
-    allowance,
+    allowance: inputs.allowance,
     used,
-    remaining: Math.max(0, allowance - used),
+    remaining: Math.max(0, inputs.allowance - used),
     isExempt: false,
   };
 }
 
 /**
- * The year's spendable Thursdays and its allowance — the two reads every standing needs.
+ * The year's free-Thursday allowance.
  *
- * Cached together because they are read by `prepStanding`, `prepStandings` and the Workforce roster,
- * which would otherwise each pay two round trips for the same unchanging rows.
+ * Cached because `prepStanding`, `prepStandings` and the Workforce roster all read it, and it only
+ * changes through `updateYearAllowances`, which drops the cache.
  */
-async function passContext(
-  client: Client,
-  schoolYearId: Uuid,
-): Promise<{ allowance: number; spendable: Uuid[] }> {
-  return cachedRead(client, `passContext:${schoolYearId}`, async () => {
-    // Parallel, not sequential: neither depends on the other, so this costs one round trip.
-    const [yearResult, sessionResult] = await Promise.all([
-      client
+async function yearAllowance(client: Client, schoolYearId: Uuid): Promise<number> {
+  return cachedRead(client, `allowance:${schoolYearId}`, async () => {
+    const row = unwrapMaybe(
+      await client
         .from('school_years')
         .select('free_thursday_allowance')
         .eq('id', schoolYearId)
         .maybeSingle(),
-      client
-        .from('prep_sessions')
-        .select('id')
-        .eq('school_year_id', schoolYearId)
-        .neq('mode', 'combined'),
-    ]);
+      'Loading the allowance',
+    );
 
-    return {
-      allowance: unwrapMaybe(yearResult, 'Loading the allowance')?.free_thursday_allowance ?? 0,
-      spendable: unwrap(sessionResult, 'Loading prep sessions').map((row) => row.id),
-    };
+    return row?.free_thursday_allowance ?? 0;
   });
+}
+
+/**
+ * Passes that spent an allowance on one of the year's spendable Thursdays — any but a combined
+ * session, which the whole workforce attends online.
+ *
+ * Filtered through the session it belongs to rather than by a list of session ids. The list had to
+ * be fetched first, so every standing cost two round trips one after the other; the join lets this
+ * go out alongside the allowance instead.
+ */
+function consumedPasses(client: Client, schoolYearId: Uuid) {
+  return client
+    .from('pass_requests')
+    .select('profile_id, prep_sessions!inner(school_year_id, mode)')
+    .eq('consumed_allowance', true)
+    .eq('prep_sessions.school_year_id', schoolYearId)
+    .neq('prep_sessions.mode', 'combined');
 }
 
 /** Standings for many workers at once, so a roster of 40 does not issue 80 queries. */
@@ -237,43 +330,65 @@ export async function prepStandings(
   const standings = new Map<Uuid, WorkerPrepStanding>();
   if (profiles.length === 0) return standings;
 
-  const { allowance, spendable } = await passContext(client, schoolYearId);
-
-  const consumed =
-    spendable.length === 0
-      ? []
-      : unwrap(
-          await client
-            .from('pass_requests')
-            .select('profile_id')
-            .eq('consumed_allowance', true)
-            .in('prep_session_id', spendable),
-          'Counting passes used',
-        );
-
-  for (const profile of profiles) {
-    if (profile.isAlwaysRemote) {
-      standings.set(profile.id, {
-        profileId: profile.id,
-        allowance: 0,
-        used: 0,
-        remaining: 0,
-        isExempt: true,
-      });
-      continue;
-    }
-
-    const used = consumed.filter((row) => row.profile_id === profile.id).length;
-    standings.set(profile.id, {
-      profileId: profile.id,
-      allowance,
-      used,
-      remaining: Math.max(0, allowance - used),
-      isExempt: false,
-    });
-  }
+  const inputs = await standingInputs(client, schoolYearId);
+  for (const profile of profiles) standings.set(profile.id, standingFrom(profile, inputs));
 
   return standings;
+}
+
+/**
+ * The most rows one request returns: PostgREST's `max_rows`, which Supabase sets to 1,000 unless a
+ * project raises it, and which `supabase/config.toml` keeps.
+ */
+const PAGE_SIZE = 1000;
+
+/**
+ * Every row a read matches, however many there are.
+ *
+ * PostgREST returns at most `max_rows` rows a request and gives no sign when it stops short: the rest
+ * of the read simply never arrives, and every total built on it comes out low. Whole-year reads
+ * across the school pass that within weeks — a year's Sundays for every class, a year's absences, a
+ * year of workforce attendance.
+ *
+ * Asks for the first page with an exact count and, only if there is more, for every remaining page at
+ * once. A read that fits costs the one round trip it always did; a bigger one costs two, rather than
+ * quietly losing rows.
+ *
+ * `page` builds a fresh request for a range, because the range is set on the request itself. It must
+ * ask for `{ count: 'exact' }`, and order by a unique column so no row repeats or goes missing
+ * between pages.
+ *
+ * Generic over the whole result rather than the row, for the reason `unwrap` is: inferring a row type
+ * from `{ data: T[] | null }` collapses it to `never`.
+ */
+export async function readAll<
+  Result extends { data: unknown; error: PostgrestError | null; count: number | null },
+>(
+  page: (from: number, to: number) => PromiseLike<Result>,
+  context: string,
+): Promise<NonNullable<Result['data']>> {
+  const first = await page(0, PAGE_SIZE - 1);
+  if (first.error !== null) throw new RepositoryError(context, first.error);
+
+  const rows = [...((first.data ?? []) as unknown[])];
+  const total = first.count ?? rows.length;
+  // The server's own limit, should it be lower than ours, is however many the first page held.
+  const size = rows.length;
+  if (size === 0 || total <= size) return rows as NonNullable<Result['data']>;
+
+  const rest = await Promise.all(
+    Array.from({ length: Math.ceil((total - size) / size) }, (_, index) => {
+      const from = size + index * size;
+      return page(from, from + size - 1);
+    }),
+  );
+
+  for (const result of rest) {
+    if (result.error !== null) throw new RepositoryError(context, result.error);
+    rows.push(...((result.data ?? []) as unknown[]));
+  }
+
+  return rows as NonNullable<Result['data']>;
 }
 
 /** Groups rows by a key, so a single query can be fanned out without repeated filtering. */

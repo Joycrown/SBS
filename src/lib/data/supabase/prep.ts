@@ -21,11 +21,15 @@ import {
   embedded,
   unwrap,
   unwrapMaybe,
-  RepositoryError,
   type Client,
   type Row,
 } from '@/lib/supabase/typed';
-import { prepStanding, prepStandings, requireActingProfileId } from './shared';
+import {
+  prepStanding,
+  requireActingProfileId,
+  standingFrom,
+  standingInputs,
+} from './shared';
 
 export async function listPrepSessions(
   client: Client,
@@ -132,6 +136,38 @@ export async function listPrepAttendance(
 }
 
 /**
+ * One Thursday found by its date, with its attendance and its passes nested inside, in one round trip.
+ *
+ * The Workforce screen's marking used to list the year's sessions to find today's, and only then ask
+ * for that session's records and passes: two round trips, on the screen the attendance admin works
+ * from while the class is under way.
+ */
+export async function getPrepDay(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<{ session: PrepSession; attendance: PrepAttendance[]; passes: PassRequest[] } | null> {
+  const row = unwrapMaybe(
+    await client
+      .from('prep_sessions')
+      .select('*, prep_attendance(*), pass_requests(*)')
+      .eq('school_year_id', schoolYearId)
+      .eq('session_date', on)
+      .maybeSingle(),
+    'Loading the prep session',
+  );
+  if (row === null) return null;
+
+  return {
+    session: toPrepSession(row),
+    attendance: embedded<Array<Row<'prep_attendance'>>>(row.prep_attendance).map(
+      toPrepAttendance,
+    ),
+    passes: embedded<Array<Row<'pass_requests'>>>(row.pass_requests).map(toPassRequest),
+  };
+}
+
+/**
  * Manual marking, for someone the room never saw. A record that came from the room itself is not
  * overwritten: presence is measured from webhook events, and letting a hand-entry replace it would
  * make the 20-minute rule negotiable.
@@ -230,31 +266,34 @@ export async function getNextPrepSession(
   schoolYearId: Uuid,
   on: DateOnly,
 ): Promise<PrepSession | null> {
-  const upcoming = unwrap(
-    await client
+  /*
+   * Once the year's Thursdays have all passed, the last one is shown rather than nothing.
+   *
+   * Both are asked for at once. The fallback used to be sent only after the first came back empty,
+   * which is every request from the year's last Thursday onwards; it is one row, and every prep
+   * screen opens by waiting on this.
+   */
+  const [upcomingResult, lastResult] = await Promise.all([
+    client
       .from('prep_sessions')
       .select('*')
       .eq('school_year_id', schoolYearId)
       .gte('session_date', on)
       .order('session_date')
       .limit(1),
-    'Loading the next prep session',
-  );
-
-  if (upcoming[0] !== undefined) return toPrepSession(upcoming[0]);
-
-  // Once the year's Thursdays have all passed, show the last one rather than nothing.
-  const past = unwrap(
-    await client
+    client
       .from('prep_sessions')
       .select('*')
       .eq('school_year_id', schoolYearId)
       .order('session_date', { ascending: false })
       .limit(1),
-    'Loading the last prep session',
-  );
+  ]);
 
-  return past[0] === undefined ? null : toPrepSession(past[0]);
+  const upcoming = unwrap(upcomingResult, 'Loading the next prep session');
+  if (upcoming[0] !== undefined) return toPrepSession(upcoming[0]);
+
+  const last = unwrap(lastResult, 'Loading the last prep session');
+  return last[0] === undefined ? null : toPrepSession(last[0]);
 }
 
 export async function getPrepRoomAccess(
@@ -262,16 +301,11 @@ export async function getPrepRoomAccess(
   profileId: Uuid,
   prepSessionId: Uuid,
 ): Promise<PrepRoomAccess | null> {
-  const [sessionResult, profileResult] = await Promise.all([
+  // All four at once: each is keyed on the ids passed in, so none waits on another. Only the
+  // standing below has to wait, for the session's year.
+  const [sessionResult, profileResult, requestResult, attendanceResult] = await Promise.all([
     client.from('prep_sessions').select('*').eq('id', prepSessionId).maybeSingle(),
     client.from('profiles').select('id, is_always_remote').eq('id', profileId).maybeSingle(),
-  ]);
-
-  const session = unwrapMaybe(sessionResult, 'Loading the prep session');
-  const profile = unwrapMaybe(profileResult, 'Loading the profile');
-  if (session === null || profile === null) return null;
-
-  const [requestResult, attendanceResult] = await Promise.all([
     client
       .from('pass_requests')
       .select('*')
@@ -285,6 +319,10 @@ export async function getPrepRoomAccess(
       .eq('profile_id', profileId)
       .maybeSingle(),
   ]);
+
+  const session = unwrapMaybe(sessionResult, 'Loading the prep session');
+  const profile = unwrapMaybe(profileResult, 'Loading the profile');
+  if (session === null || profile === null) return null;
 
   const request = unwrapMaybe(requestResult, 'Loading your pass');
   const attendance = unwrapMaybe(attendanceResult, 'Loading your attendance');
@@ -449,9 +487,11 @@ export async function declinePassRequest(client: Client, requestId: Uuid): Promi
 export async function listPendingPassRequests(
   client: Client,
   prepSessionId: Uuid,
+  schoolYearId?: Uuid,
 ): Promise<Array<{ request: PassRequest; profile: Profile; remaining: number }>> {
-  const rows = unwrap(
-    await client
+  // With the year named, the allowances' reads go out alongside the requests rather than after them.
+  const [rowResult, namedYearInputs] = await Promise.all([
+    client
       .from('pass_requests')
       /*
        * The relationship is named, not left to be inferred.
@@ -466,13 +506,19 @@ export async function listPendingPassRequests(
       .eq('prep_session_id', prepSessionId)
       .eq('status', 'requested')
       .order('requested_at'),
-    'Loading pass requests',
-  );
+    schoolYearId === undefined ? Promise.resolve(null) : standingInputs(client, schoolYearId),
+  ]);
+
+  const rows = unwrap(rowResult, 'Loading pass requests');
   if (rows.length === 0) return [];
 
-  const schoolYearId = embedded<{ school_year_id: Uuid }>(rows[0]?.prep_sessions).school_year_id;
+  const sessionYearId = embedded<{ school_year_id: Uuid }>(rows[0]?.prep_sessions).school_year_id;
   const profiles = rows.map((row) => toProfile(embedded<Row<'profiles'>>(row.profiles)));
-  const standings = await prepStandings(client, profiles, schoolYearId);
+  // Checked against the Thursday's own year rather than trusted, and read now if they differ.
+  const inputs =
+    namedYearInputs !== null && sessionYearId === schoolYearId
+      ? namedYearInputs
+      : await standingInputs(client, sessionYearId);
 
   return rows.map((row, index) => {
     const profile = profiles[index];
@@ -480,7 +526,7 @@ export async function listPendingPassRequests(
       request: toPassRequest(row),
       // Index-safe: profiles is built from the same array in the same order.
       profile: profile as Profile,
-      remaining: standings.get(profile?.id ?? '')?.remaining ?? 0,
+      remaining: profile === undefined ? 0 : standingFrom(profile, inputs).remaining,
     };
   });
 }
@@ -667,16 +713,35 @@ export async function countPendingPassRequests(
   schoolYearId: Uuid,
   on: DateOnly,
 ): Promise<number> {
-  const session = await getNextPrepSession(client, schoolYearId, on);
-  if (session === null) return 0;
+  /*
+   * The Thursday `getNextPrepSession` would choose — the next, else the last — with its waiting
+   * requests counted in the same query. Finding the session and then counting its requests were two
+   * round trips on every page a Super Admin opens, three once the year's Thursdays had passed. The
+   * filter on the embed narrows what is counted, not which session comes back.
+   */
+  const [upcomingResult, lastResult] = await Promise.all([
+    client
+      .from('prep_sessions')
+      .select('id, pass_requests(count)')
+      .eq('school_year_id', schoolYearId)
+      .gte('session_date', on)
+      .eq('pass_requests.status', 'requested')
+      .order('session_date')
+      .limit(1),
+    client
+      .from('prep_sessions')
+      .select('id, pass_requests(count)')
+      .eq('school_year_id', schoolYearId)
+      .eq('pass_requests.status', 'requested')
+      .order('session_date', { ascending: false })
+      .limit(1),
+  ]);
 
-  const { count, error } = await client
-    .from('pass_requests')
-    .select('id', { count: 'exact', head: true })
-    .eq('prep_session_id', session.id)
-    .eq('status', 'requested');
+  const session =
+    unwrap(upcomingResult, 'Counting pass requests')[0] ??
+    unwrap(lastResult, 'Counting pass requests')[0];
+  if (session === undefined) return 0;
 
-  if (error !== null) throw new RepositoryError('Counting pass requests', error);
-
-  return count ?? 0;
+  // An embedded count arrives as a one-element list, `[{ count }]`.
+  return embedded<Array<{ count: number }>>(session.pass_requests)[0]?.count ?? 0;
 }

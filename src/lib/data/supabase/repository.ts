@@ -138,7 +138,8 @@ export class SupabaseRepository implements Repository {
   getSessionForDate: Repository['getSessionForDate'] = (classId, on) =>
     core.getSessionForDate(this.client, classId, on);
 
-  getRoster: Repository['getRoster'] = (sessionId) => core.getRoster(this.client, sessionId);
+  getRoster: Repository['getRoster'] = (sessionId, classId) =>
+    core.getRoster(this.client, sessionId, classId);
 
   getClassSummary: Repository['getClassSummary'] = (sessionId) =>
     core.getClassSummary(this.client, sessionId);
@@ -149,8 +150,8 @@ export class SupabaseRepository implements Repository {
   saveSessionOffering: Repository['saveSessionOffering'] = (sessionId, amount) =>
     register.saveSessionOffering(this.client, sessionId, amount);
 
-  listSessionVisitors: Repository['listSessionVisitors'] = (sessionId) =>
-    register.listSessionVisitors(this.client, sessionId);
+  listSessionVisitors: Repository['listSessionVisitors'] = (sessionId, session) =>
+    register.listSessionVisitors(this.client, sessionId, session);
 
   addVisitor: Repository['addVisitor'] = (input) => register.addVisitor(this.client, input);
 
@@ -227,6 +228,9 @@ export class SupabaseRepository implements Repository {
   getStudentTotals: Repository['getStudentTotals'] = (studentId, quarterId) =>
     students.getStudentTotals(this.client, studentId, quarterId);
 
+  countAttendedSundays: Repository['countAttendedSundays'] = (studentIds) =>
+    students.countAttendedSundays(this.client, studentIds);
+
   listWorkforce: Repository['listWorkforce'] = (yearId) =>
     workforce.listWorkforce(this.client, yearId);
 
@@ -284,6 +288,8 @@ export class SupabaseRepository implements Repository {
   listPrepAttendance: Repository['listPrepAttendance'] = (sessionId) =>
     prep.listPrepAttendance(this.client, sessionId);
 
+  getPrepDay: Repository['getPrepDay'] = (yearId, on) => prep.getPrepDay(this.client, yearId, on);
+
   markPrepAttendance: Repository['markPrepAttendance'] = (sessionId, profileId, status) =>
     prep.markPrepAttendance(this.client, sessionId, profileId, status);
 
@@ -309,8 +315,8 @@ export class SupabaseRepository implements Repository {
   declinePassRequest: Repository['declinePassRequest'] = (requestId) =>
     prep.declinePassRequest(this.client, requestId);
 
-  listPendingPassRequests: Repository['listPendingPassRequests'] = (sessionId) =>
-    prep.listPendingPassRequests(this.client, sessionId);
+  listPendingPassRequests: Repository['listPendingPassRequests'] = (sessionId, yearId) =>
+    prep.listPendingPassRequests(this.client, sessionId, yearId);
 
   countPendingPassRequests: Repository['countPendingPassRequests'] = (yearId, on) =>
     prep.countPendingPassRequests(this.client, yearId, on);

@@ -87,7 +87,8 @@ export function PassRequestQueue({ schoolYearId, showWhenEmpty = false }: PassRe
       setAdminId(me.profile.id);
 
       const [pending, mine] = await Promise.all([
-        repository.listPendingPassRequests(session.id),
+        // The year it is held under, so the allowances load alongside the requests.
+        repository.listPendingPassRequests(session.id, schoolYearId),
         repository.countAdminGrants(session.id, me.profile.id),
       ]);
 

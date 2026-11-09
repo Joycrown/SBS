@@ -20,6 +20,7 @@ import {
   TableHeaderCell,
   TableRow,
 } from '@/components/ui';
+import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type {
@@ -31,7 +32,7 @@ import type {
   VisitorByClassRow,
   WorkforceReportRow,
 } from '@/lib/data/repository';
-import type { Category, Quarter, SchoolYear } from '@/lib/data/types';
+import type { Category, Quarter, SchoolYear, Uuid } from '@/lib/data/types';
 import { ABSENCE_CONCERN_THRESHOLD } from '@/lib/domain/absence';
 import { formatNaira } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
@@ -40,7 +41,7 @@ import { downloadCsv, toCsv } from '@/lib/utils/csvExport';
 type Report = 'year' | 'rankings' | 'offering' | 'absences' | 'workforce' | 'visitors';
 
 interface LoadedState {
-  year: SchoolYear;
+  yearId: Uuid;
   quarters: Quarter[];
   categories: Category[];
   classes: ClassWithContext[];
@@ -54,9 +55,12 @@ interface LoadedState {
 
 export function ReportsScreen() {
   const repository = useMemo(() => getRepository(), []);
+  const { session } = useSession();
 
   const [years, setYears] = useState<SchoolYear[]>([]);
-  const [yearId, setYearId] = useState('');
+  // Opens on the year the shell already holds, so the reports can load without waiting for the list
+  // of years, which only the year picker needs.
+  const [yearId, setYearId] = useState(() => session?.schoolYearId ?? '');
   const [state, setState] = useState<LoadedState | null>(null);
   const [report, setReport] = useState<Report>('year');
   const [quarterId, setQuarterId] = useState('');
@@ -87,29 +91,35 @@ export function ReportsScreen() {
 
     setLoadError(null);
     try {
-      const year = years.find((entry) => entry.id === yearId);
-      if (year === undefined) return;
-
-      const [quarters, categories, classes] = await Promise.all([
-        repository.listQuarters(year.id),
-        repository.listCategories(),
-        repository.listClasses(year.id),
-      ]);
-
       const scope = classId !== '' ? { classId } : categoryId !== '' ? { categoryId } : {};
       const quarter = quarterId === '' ? undefined : quarterId;
 
-      const [rankings, offering, byQuarter, absences, workforce, visitors] = await Promise.all([
-        repository.listScoreRankings(scope, quarter),
-        repository.listOfferingSummary(year.id, quarter),
-        repository.listQuarterReport(year.id),
-        repository.listFrequentAbsences(year.id, quarter),
-        repository.listWorkforceReport(year.id, quarter),
-        repository.listVisitorsByClass(year.id, quarter),
+      // All at once. The pick lists used to be read first and the reports only after them, though
+      // no report uses them.
+      const [
+        quarters,
+        categories,
+        classes,
+        rankings,
+        offering,
+        byQuarter,
+        absences,
+        workforce,
+        visitors,
+      ] = await Promise.all([
+        repository.listQuarters(yearId),
+        repository.listCategories(),
+        repository.listClasses(yearId),
+        repository.listScoreRankings({ ...scope, schoolYearId: yearId }, quarter),
+        repository.listOfferingSummary(yearId, quarter),
+        repository.listQuarterReport(yearId),
+        repository.listFrequentAbsences(yearId, quarter),
+        repository.listWorkforceReport(yearId, quarter),
+        repository.listVisitorsByClass(yearId, quarter),
       ]);
 
       setState({
-        year,
+        yearId,
         quarters,
         categories,
         classes,
@@ -123,7 +133,7 @@ export function ReportsScreen() {
     } catch (error) {
       setLoadError(loadFailureMessage(error, 'reports'));
     }
-  }, [repository, years, yearId, quarterId, categoryId, classId]);
+  }, [repository, yearId, quarterId, categoryId, classId]);
 
   useEffect(() => {
     void load();
@@ -162,6 +172,12 @@ export function ReportsScreen() {
       : state.classes.filter((entry) => entry.class.categoryId === categoryId);
 
   const offeringTotal = state.offering.reduce((sum, row) => sum + row.total, 0);
+
+  // The shell's year until the list of years arrives, which is the one the screen opens on.
+  const shellYear = session?.year ?? null;
+  const yearLabel =
+    years.find((entry) => entry.id === state.yearId)?.label ??
+    (shellYear !== null && shellYear.id === state.yearId ? shellYear.label : '');
 
   function exportRankings(rankings: readonly ScoreRanking[]): void {
     downloadCsv(
@@ -351,7 +367,7 @@ export function ReportsScreen() {
       {report === 'year' ? (
         <Card className="overflow-hidden">
           <CardHeader
-            title={`${state.year.label} by quarter`}
+            title={`${yearLabel} by quarter`}
             subtitle="Visitors, enrolment and attendance · the whole year at a glance"
             action={
               <Button

@@ -69,19 +69,17 @@ export function useAttendanceDay(schoolYearId: string): AttendanceDayState {
       return;
     }
 
-    // Prep needs a session on today's date; without one there is nothing to mark against.
-    const sessions = await repository.listPrepSessions(schoolYearId);
-    const session = sessions.find((candidate) => candidate.sessionDate === window.on) ?? null;
-    if (session === null) {
+    // Prep needs a session on today's date; without one there is nothing to mark against. Found by
+    // the date with its records and passes alongside, rather than by listing the year's sessions
+    // first and asking for those once today's was known.
+    const prepDay = await repository.getPrepDay(schoolYearId, window.on);
+    if (prepDay === null) {
       setDay(null);
       setReady(true);
       return;
     }
 
-    const [records, passes] = await Promise.all([
-      repository.listPrepAttendance(session.id),
-      repository.listPassRequests(session.id),
-    ]);
+    const { session, attendance: records, passes } = prepDay;
 
     setDay({
       kind: 'prep',

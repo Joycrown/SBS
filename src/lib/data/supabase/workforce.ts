@@ -23,7 +23,14 @@ import {
   toSundayAttendance,
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
-import { byName, prepStanding, prepStandings, requireActiveYearId, today } from './shared';
+import {
+  byName,
+  readAll,
+  requireActiveYearId,
+  standingFrom,
+  standingInputs,
+  today,
+} from './shared';
 
 export const INVITATION_DAYS = 14;
 
@@ -31,20 +38,15 @@ export async function listWorkforce(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>> {
-  const { profiles } = await workforceProfiles(client);
+  // Together, with the assignments matched to the workforce below rather than asked for by every
+  // profile's id, which had to wait for the profiles to arrive.
+  const [{ profiles }, assignmentResult] = await Promise.all([
+    workforceProfiles(client),
+    client.from('class_assignments').select('*').eq('school_year_id', schoolYearId),
+  ]);
   if (profiles.length === 0) return [];
 
-  const assignments = unwrap(
-    await client
-      .from('class_assignments')
-      .select('*')
-      .eq('school_year_id', schoolYearId)
-      .in(
-        'profile_id',
-        profiles.map((row) => row.id),
-      ),
-    'Loading class assignments',
-  );
+  const assignments = unwrap(assignmentResult, 'Loading class assignments');
 
   return profiles.map((row) => {
     const assignment = assignments.find((entry) => entry.profile_id === row.id);
@@ -53,6 +55,29 @@ export async function listWorkforce(
       assignment: assignment === undefined ? null : toClassAssignment(assignment),
     };
   });
+}
+
+/**
+ * Sundays the school has held this year to date: what a worker's Sunday attendance is out of.
+ *
+ * Every class shares one calendar, so each date appears once per class and is counted once. Paged,
+ * because a year of every class's Sundays passes the API's 1,000-row limit by the third quarter, and
+ * the dates in the rows that never arrived went uncounted.
+ */
+async function countSundaysHeld(client: Client, schoolYearId: Uuid): Promise<number> {
+  const rows = await readAll(
+    (from, to) =>
+      client
+        .from('class_sessions')
+        .select('session_date, classes!inner(school_year_id)', { count: 'exact' })
+        .eq('classes.school_year_id', schoolYearId)
+        .lte('session_date', today())
+        .order('id')
+        .range(from, to),
+    'Counting Sundays held',
+  );
+
+  return new Set(rows.map((row) => row.session_date)).size;
 }
 
 /**
@@ -122,65 +147,70 @@ export async function listWorkforceRows(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<WorkforceRow[]> {
-  const { profiles, adminIds } = await workforceProfiles(client);
+  /*
+   * Everything in one round trip.
+   *
+   * The assignments and prep records used to be narrowed to the workforce by profile id, and the
+   * prep records to the year's Thursdays by session id, so each waited on those lists — three round
+   * trips one after the other, on a screen the Super Admin opens every week. They are now narrowed
+   * by year, through a join where they need one, and matched to each worker below, which leaves out
+   * anyone not on the workforce just the same.
+   */
+  const [workforce, assignments, prepSessions, sundays, held, prepAttendance, inputs] =
+    await Promise.all([
+      workforceProfiles(client),
+      client
+        .from('class_assignments')
+        .select('*, classes!inner(name)')
+        .eq('school_year_id', schoolYearId),
+      // Sessions to date, not the whole year: "3 of 40" would read as 37 missed Thursdays when 37
+      // of them have not happened yet.
+      client
+        .from('prep_sessions')
+        .select('id')
+        .eq('school_year_id', schoolYearId)
+        .lte('session_date', today()),
+      // A year of everyone's marks passes the API's 1,000-row limit by mid-year, so these two are
+      // paged; taking one request's worth left later workers with too few Sundays and Thursdays.
+      readAll(
+        (from, to) =>
+          client
+            .from('sunday_attendance')
+            .select('profile_id, session_date, status', { count: 'exact' })
+            .eq('school_year_id', schoolYearId)
+            .order('id')
+            .range(from, to),
+        'Loading Sunday attendance',
+      ),
+      countSundaysHeld(client, schoolYearId),
+      // The same Thursdays as above, through the join rather than by their ids.
+      readAll(
+        (from, to) =>
+          client
+            .from('prep_attendance')
+            .select('profile_id, status, prep_sessions!inner(school_year_id, session_date)', {
+              count: 'exact',
+            })
+            .eq('prep_sessions.school_year_id', schoolYearId)
+            .lte('prep_sessions.session_date', today())
+            .order('id')
+            .range(from, to),
+        'Loading prep attendance',
+      ),
+      standingInputs(client, schoolYearId),
+    ]);
+
+  const { profiles, adminIds } = workforce;
   if (profiles.length === 0) return [];
 
-  const profileIds = profiles.map((row) => row.id);
   const domain = profiles.map(toProfile);
-
-  const [assignments, prepSessions, sundays, held, standings] = await Promise.all([
-    client
-      .from('class_assignments')
-      .select('*, classes!inner(name)')
-      .eq('school_year_id', schoolYearId)
-      .in('profile_id', profileIds),
-    // Sessions to date, not the whole year: "3 of 40" would read as 37 missed Thursdays when 37
-    // of them have not happened yet.
-    client
-      .from('prep_sessions')
-      .select('id')
-      .eq('school_year_id', schoolYearId)
-      .lte('session_date', today()),
-    client
-      .from('sunday_attendance')
-      .select('profile_id, session_date, status')
-      .eq('school_year_id', schoolYearId),
-    client
-      .from('class_sessions')
-      .select('session_date, classes!inner(school_year_id)')
-      .eq('classes.school_year_id', schoolYearId)
-      .lte('session_date', today()),
-    prepStandings(client, domain, schoolYearId),
-  ]);
-
   const assignmentRows = unwrap(assignments, 'Loading class assignments');
   const prepSessionIds = unwrap(prepSessions, 'Loading prep sessions').map((row) => row.id);
-  const sundayRows = unwrap(sundays, 'Loading Sunday attendance');
-
-  const prepRecords =
-    prepSessionIds.length === 0
-      ? []
-      : unwrap(
-          await client
-            .from('prep_attendance')
-            .select('profile_id, status')
-            .in('prep_session_id', prepSessionIds)
-            .in('profile_id', profileIds),
-          'Loading prep attendance',
-        );
-
-  // Sundays the school has held, not Sundays someone happened to be marked on. Deriving this from
-  // the attendance rows makes the denominator shrink to zero whenever nothing has been recorded,
-  // and every worker then reads "0 of 0". De-duplicated because every class shares the calendar.
-  const sundayDates = new Set(
-    unwrap(held, 'Counting Sundays held').map((row) => row.session_date),
-  ).size;
-
   return domain
     .map<WorkforceRow>((profile) => {
       const assignment = assignmentRows.find((row) => row.profile_id === profile.id);
-      const prep = prepRecords.filter((row) => row.profile_id === profile.id);
-      const sunday = sundayRows.filter((row) => row.profile_id === profile.id);
+      const prep = prepAttendance.filter((row) => row.profile_id === profile.id);
+      const sunday = sundays.filter((row) => row.profile_id === profile.id);
 
       return {
         profile,
@@ -190,13 +220,11 @@ export async function listWorkforceRows(
             ? null
             : embedded<{ name: string }>(assignment.classes).name,
         isAdmin: adminIds.has(profile.id),
-        standing:
-          standings.get(profile.id) ??
-          { profileId: profile.id, allowance: 0, used: 0, remaining: 0, isExempt: false },
+        standing: standingFrom(profile, inputs),
         prepAttendedCount: prep.filter((row) => row.status !== 'absent').length,
         prepSessionCount: prepSessionIds.length,
         sundayAttendedCount: sunday.filter((row) => row.status !== 'absent').length,
-        sundaySessionCount: sundayDates,
+        sundaySessionCount: held,
       };
     })
     .sort((a, b) => byName(a.profile, b.profile));
@@ -207,13 +235,23 @@ export async function getWorkerDetail(
   profileId: Uuid,
   schoolYearId: Uuid,
 ): Promise<WorkerDetail | null> {
-  const profile = unwrapMaybe(
-    await client.from('profiles').select('*').eq('id', profileId).maybeSingle(),
-    'Loading the profile',
-  );
-  if (profile === null) return null;
-
-  const [assignments, prepSessions, sundays, sundaysSoFar, invitations] = await Promise.all([
+  /*
+   * Everything in one round trip. This used to read the profile, then the rest, then the prep
+   * records for the Thursdays that had come back, then the standing — four round trips one after
+   * the other. Every read is keyed on the ids passed in, the prep records reach the year's Thursdays
+   * through a join, and the standing's reads go out with the rest.
+   */
+  const [
+    profileResult,
+    assignments,
+    prepSessions,
+    sundays,
+    sundaysHeld,
+    invitations,
+    prepAttendance,
+    inputs,
+  ] = await Promise.all([
+    client.from('profiles').select('*').eq('id', profileId).maybeSingle(),
     client
       .from('class_assignments')
       .select('*, classes!inner(name), school_years!inner(label)')
@@ -231,13 +269,7 @@ export async function getWorkerDetail(
       .select('*')
       .eq('profile_id', profileId)
       .order('session_date', { ascending: false }),
-    // Distinct Sundays the school has held to date. Every class shares the same calendar, so the
-    // dates repeat across classes and have to be de-duplicated.
-    client
-      .from('class_sessions')
-      .select('session_date, classes!inner(school_year_id)')
-      .eq('classes.school_year_id', schoolYearId)
-      .lte('session_date', today()),
+    countSundaysHeld(client, schoolYearId),
     // The latest only: a resend updates the row it has, but nothing promises there is just one.
     client
       .from('invitations')
@@ -245,29 +277,25 @@ export async function getWorkerDetail(
       .eq('profile_id', profileId)
       .order('created_at', { ascending: false })
       .limit(1),
+    // The Thursdays above, through the join rather than by their ids.
+    client
+      .from('prep_attendance')
+      .select('*, prep_sessions!inner(school_year_id, session_date)')
+      .eq('profile_id', profileId)
+      .eq('prep_sessions.school_year_id', schoolYearId)
+      .lte('prep_sessions.session_date', today()),
+    // Read whether or not they turn out to be always remote, which only the profile says: an exempt
+    // standing ignores them, and waiting to find out would put the round trip back.
+    standingInputs(client, schoolYearId, profileId),
   ]);
+
+  const profile = unwrapMaybe(profileResult, 'Loading the profile');
+  if (profile === null) return null;
 
   const assignmentRows = unwrap(assignments, 'Loading class assignments');
   const invitationRow = unwrap(invitations, 'Loading the invitation')[0];
   const prepSessionRows = unwrap(prepSessions, 'Loading prep sessions');
-  const sundaysHeld = new Set(
-    unwrap(sundaysSoFar, 'Counting Sundays held').map((row) => row.session_date),
-  ).size;
-
-  const prepRecords =
-    prepSessionRows.length === 0
-      ? []
-      : unwrap(
-          await client
-            .from('prep_attendance')
-            .select('*')
-            .eq('profile_id', profileId)
-            .in(
-              'prep_session_id',
-              prepSessionRows.map((row) => row.id),
-            ),
-          'Loading prep attendance',
-        );
+  const prepRecords = unwrap(prepAttendance, 'Loading prep attendance');
 
   const current = assignmentRows.find((row) => row.school_year_id === schoolYearId);
   const domain = toProfile(profile);
@@ -277,7 +305,7 @@ export async function getWorkerDetail(
     classId: current?.class_id ?? null,
     className: current === undefined ? null : embedded<{ name: string }>(current.classes).name,
     position: current?.position ?? null,
-    standing: await prepStanding(client, domain, schoolYearId),
+    standing: standingFrom(domain, inputs),
     prep: prepSessionRows.map((session) => {
       const record = prepRecords.find((row) => row.prep_session_id === session.id);
       return {
