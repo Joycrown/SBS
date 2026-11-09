@@ -73,9 +73,13 @@ export function SchoolYearScreen() {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [all, active] = await Promise.all([
+      // Cached, so the year is in hand at once and the usage need not wait behind the list of years.
+      const active = await repository.getActiveSchoolYear();
+
+      // Usage carries the quarters plus what each already holds, so one call serves both.
+      const [all, quarterUsage] = await Promise.all([
         repository.listSchoolYears(),
-        repository.getActiveSchoolYear(),
+        active === null ? Promise.resolve([]) : repository.listQuarterUsage(active.id),
       ]);
 
       setYears(all);
@@ -86,8 +90,6 @@ export function SchoolYearScreen() {
         return;
       }
 
-      // Usage carries the quarters plus what each already holds, so one call serves both.
-      const quarterUsage = await repository.listQuarterUsage(active.id);
       setUsage(quarterUsage);
 
       setActiveLabel(active.label);

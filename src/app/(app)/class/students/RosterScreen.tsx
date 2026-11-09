@@ -67,28 +67,30 @@ export function RosterScreen({
     setLoadError(null);
 
     try {
-      const year = await repository.getActiveSchoolYear();
-      if (year === null) throw new Error('No active school year');
-
-      const context = await repository.getClass(classId);
-      if (context === null) throw new Error('Class not found');
-
-      const [students, visitors] = await Promise.all([
+      /*
+       * Two round trips. This used to be five one after the other — the year, the class, then the
+       * students and visitors, then a separate request for every student's attendance — though
+       * nothing but the attendance needs anything the others return.
+       */
+      const [year, context, students, visitors] = await Promise.all([
+        repository.getActiveSchoolYear(),
+        repository.getClass(classId),
         repository.listStudents({ classId }),
         repository.listClassVisitors(classId),
       ]);
+      if (year === null) throw new Error('No active school year');
+      if (context === null) throw new Error('Class not found');
 
-      const totals = await Promise.all(
-        students.rows.map(async (student) => {
-          const record = await repository.getStudentTotals(student.id);
-          return [student.id, record.presentCount + record.lateCount] as const;
-        }),
+      const attended = await repository.countAttendedSundays(
+        students.rows.map((student) => student.id),
       );
 
       setState({
         context,
         roster: students.rows,
-        attendedByStudent: new Map(totals),
+        attendedByStudent: new Map(
+          students.rows.map((student) => [student.id, attended.get(student.id) ?? 0] as const),
+        ),
         visitors: visitors.filter((record) => record.visitor.convertedStudentId === null),
       });
     } catch (error) {

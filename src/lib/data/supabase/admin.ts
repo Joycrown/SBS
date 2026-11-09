@@ -1,3 +1,4 @@
+import type { PostgrestError } from '@supabase/supabase-js';
 import { isSunday, prepDateForSunday, quarterSundays } from '@/lib/domain/calendar';
 import { recalculateQuarters, yearEndFrom } from '@/lib/domain/quarterEdit';
 import { sessionScore } from '@/lib/domain/scoring';
@@ -46,10 +47,17 @@ import {
 } from '@/lib/supabase/mappers';
 import { embedded, unwrap, unwrapMaybe, type Client, type Row } from '@/lib/supabase/typed';
 import { isFrequentlyAbsent } from '@/lib/domain/absence';
-import { getActiveSchoolYear, listCategories, listSchoolYears } from './core';
+import {
+  getActiveSchoolYear,
+  getCurrentQuarter,
+  listCategories,
+  listQuarters,
+  listSchoolYears,
+} from './core';
 import {
   CONVERSION_THRESHOLD,
   invalidateReferenceCache,
+  readAll,
   requireActiveYearId,
   today,
 } from './shared';
@@ -187,34 +195,31 @@ export async function listQuarterUsage(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<QuarterUsage[]> {
+  /*
+   * Each quarter with its Sundays nested inside, and each Sunday's marks counted rather than listed.
+   *
+   * This used to read the quarters, then every Sunday of the year as rows with an id for each mark
+   * in them: two round trips, the id of every mark the year had taken downloaded only to see whether
+   * there were any, and a year of Sundays across the school past the API's 1,000-row limit — so
+   * later Sundays went missing and a quarter could look unrecorded when it was not.
+   */
   const quarters = unwrap(
     await client
       .from('quarters')
-      .select('*')
+      .select('*, class_sessions(offering_amount, register_entries(count))')
       .eq('school_year_id', schoolYearId)
       .order('ordinal'),
     'Loading quarters',
   );
-  if (quarters.length === 0) return [];
-
-  const sessions = unwrap(
-    await client
-      .from('class_sessions')
-      .select('id, quarter_id, offering_amount, register_entries(id)')
-      .in(
-        'quarter_id',
-        quarters.map((row) => row.id),
-      ),
-    'Loading the calendar',
-  );
 
   return quarters.map((quarter) => ({
     quarter: toQuarter(quarter),
-    recordedSessions: sessions.filter((session) => {
-      if (session.quarter_id !== quarter.id) return false;
-      if (session.offering_amount !== null) return true;
-      return embedded<Array<{ id: Uuid }>>(session.register_entries).length > 0;
-    }).length,
+    recordedSessions: embedded<
+      Array<{ offering_amount: number | string | null; register_entries: Array<{ count: number }> }>
+    >(quarter.class_sessions).filter(
+      (session) =>
+        session.offering_amount !== null || (session.register_entries[0]?.count ?? 0) > 0,
+    ).length,
   }));
 }
 
@@ -792,62 +797,65 @@ export async function getAdminOverview(
   client: Client,
   on: DateOnly,
 ): Promise<AdminOverview | null> {
-  // Through the cached read rather than its own query: the shell has just loaded the same row to
-  // render the sidebar, so on the dashboard — the first screen anyone opens — this trip is free.
+  // Through the cached reads rather than their own queries: the shell has just loaded the year and
+  // its quarters to render the sidebar, so on the dashboard — the first screen anyone opens — both
+  // are free, and every query below can go out at once.
   const year = await getActiveSchoolYear(client);
   if (year === null) return null;
 
-  const [quarterResult, classResult, categoryResult] = await Promise.all([
-    client
-      .from('quarters')
-      .select('*')
-      .eq('school_year_id', year.id)
-      .lte('starts_on', on)
-      .gte('ends_on', on)
-      .maybeSingle(),
-    client
-      .from('classes')
-      .select('id, name, category_id')
-      .eq('school_year_id', year.id)
-      .eq('is_archived', false),
-    client.from('categories').select('*').order('display_order'),
-  ]);
+  const quarter = await getCurrentQuarter(client, year.id, on);
 
-  const quarterRow = unwrapMaybe(quarterResult, 'Loading the current quarter');
+  /*
+   * Everything else in a single round trip.
+   *
+   * Sessions and enrolments used to be filtered to the year's running classes by id, so they could
+   * not be asked for until the classes had arrived — two round trips one after the other. They are
+   * now read for the quarter and the year and matched to those classes here, which leaves out an
+   * archived class's rows just the same.
+   *
+   * Only Sundays up to today are fetched: future weeks contribute nothing but rows. Their marks are
+   * counted rather than listed: a quarter's register runs to thousands of entries, and listing them
+   * downloaded an id for each one on a phone only to count them.
+   */
+  const [classResult, categories, sessionResult, enrolmentResult, prepData, visitorData] =
+    await Promise.all([
+      client
+        .from('classes')
+        .select('id, name, category_id')
+        .eq('school_year_id', year.id)
+        .eq('is_archived', false),
+      listCategories(client),
+      quarter === null
+        ? Promise.resolve([])
+        : client
+            .from('class_sessions')
+            .select(
+              'id, class_id, session_date, week_ordinal, offering_amount, register_entries(count)',
+            )
+            .eq('quarter_id', quarter.id)
+            .lte('session_date', on)
+            .then((result) => unwrap(result, 'Loading the quarter calendar')),
+      // Paged: a large school's year of enrolments can pass the API's 1,000-row limit, and the
+      // figures would then quietly leave students out.
+      readAll(
+        (from, to) =>
+          client
+            .from('enrollments')
+            .select('class_id, started_on, ended_on', { count: 'exact' })
+            .eq('school_year_id', year.id)
+            .order('id')
+            .range(from, to),
+        'Loading enrolment',
+      ),
+      prepSummary(client, year.id, on),
+      convertibleVisitorCount(client, year.id),
+    ]);
+
   const classes = unwrap(classResult, 'Loading classes');
-  const categories = unwrap(categoryResult, 'Loading categories');
+  const runningClassIds = new Set(classes.map((row) => row.id));
 
-  const quarter = quarterRow === null ? null : toQuarter(quarterRow);
-  const classIds = classes.map((row) => row.id);
-
-  // The quarter's Sundays with their marks embedded, so finding this week and counting who has
-  // been marked is one round trip rather than two. Only Sundays up to today are fetched: future
-  // weeks contribute nothing but rows.
-  const [sessionResult, enrolmentResult, prepData, visitorData] = await Promise.all([
-    quarter === null || classIds.length === 0
-      ? Promise.resolve([])
-      : client
-          .from('class_sessions')
-          .select(
-            'id, class_id, session_date, week_ordinal, offering_amount, register_entries(id)',
-          )
-          .eq('quarter_id', quarter.id)
-          .in('class_id', classIds)
-          .lte('session_date', on)
-          .then((result) => unwrap(result, 'Loading the quarter calendar')),
-    classIds.length === 0
-      ? Promise.resolve([])
-      : client
-          .from('enrollments')
-          .select('class_id, started_on, ended_on')
-          .in('class_id', classIds)
-          .then((result) => unwrap(result, 'Loading enrolment')),
-    prepSummary(client, year.id, on),
-    convertibleVisitorCount(client, year.id),
-  ]);
-
-  const sessions = sessionResult;
-  const openEnrolments = enrolmentResult;
+  const sessions = sessionResult.filter((row) => runningClassIds.has(row.class_id));
+  const openEnrolments = enrolmentResult.filter((row) => runningClassIds.has(row.class_id));
 
   // The Sunday currently open for recording, or the most recent one that has passed.
   const thisWeek =
@@ -869,7 +877,8 @@ export async function getAdminOverview(
         row.started_on <= session.session_date &&
         (row.ended_on === null || row.ended_on >= session.session_date),
     ).length;
-    const marked = embedded<Array<{ id: Uuid }>>(session.register_entries).length;
+    // An embedded count arrives as a one-element list, `[{ count }]`.
+    const marked = embedded<Array<{ count: number }>>(session.register_entries)[0]?.count ?? 0;
 
     if (marked >= enrolled && marked > 0) complete += 1;
     else outstanding.push({ classId: cls.id, className: cls.name, unmarked: enrolled - marked });
@@ -893,7 +902,7 @@ export async function getAdminOverview(
         classes.filter((row) => row.category_id === category.id).map((row) => row.id),
       );
       return {
-        category: toCategory(category),
+        category,
         students: openEnrolments.filter(
           (row) => categoryClassIds.has(row.class_id) && row.ended_on === null,
         ).length,
@@ -1006,11 +1015,20 @@ export async function getSundayActivity(
         )
         .eq('session_date', on),
       // The whole year's enrolments rather than the day's roll: names for the marks are looked up
-      // here, and a student who has since left the class was still marked while in it.
-      client
-        .from('enrollments')
-        .select('class_id, student_id, started_on, ended_on, students!inner(full_name)')
-        .eq('school_year_id', schoolYearId),
+      // here, and a student who has since left the class was still marked while in it. Paged, as a
+      // large school's year can pass the API's 1,000-row limit.
+      readAll(
+        (from, to) =>
+          client
+            .from('enrollments')
+            .select('class_id, student_id, started_on, ended_on, students!inner(full_name)', {
+              count: 'exact',
+            })
+            .eq('school_year_id', schoolYearId)
+            .order('id')
+            .range(from, to),
+        'Loading enrolment',
+      ),
       client
         .from('class_assignments')
         .select('class_id, profile_id, position, profiles!inner(full_name)')
@@ -1024,7 +1042,7 @@ export async function getSundayActivity(
 
   const classes = unwrap(classResult, 'Loading classes');
   const sessions = unwrap(sessionResult, 'Loading the Sunday');
-  const enrolments = unwrap(enrolmentResult, 'Loading enrolment');
+  const enrolments = enrolmentResult;
   const assignments = unwrap(assignmentResult, 'Loading the class workforce');
   const marks = unwrap(markResult, 'Loading Sunday attendance');
 
@@ -1163,141 +1181,126 @@ export async function listReshuffleCandidates(
   categoryId: Uuid,
   schoolYearId: Uuid,
 ): Promise<ReshuffleCandidateRow[]> {
-  const year = unwrapMaybe(
-    await client.from('school_years').select('starts_on').eq('id', schoolYearId).maybeSingle(),
-    'Loading the school year',
-  );
-  if (year === null) return [];
-
-  const [classResult, previousResult] = await Promise.all([
-    client
-      .from('classes')
-      .select('id, name')
-      .eq('category_id', categoryId)
-      .eq('school_year_id', schoolYearId),
-    client
-      .from('school_years')
-      .select('id')
-      .lt('ends_on', year.starts_on)
-      .order('ends_on', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
-  ]);
-
-  const classes = unwrap(classResult, 'Loading classes');
-  const previousYear = unwrapMaybe(previousResult, 'Loading last school year');
-
-  const previousClasses =
-    previousYear === null
-      ? []
-      : unwrap(
-          await client
-            .from('classes')
-            .select('id, name')
-            .eq('category_id', categoryId)
-            .eq('school_year_id', previousYear.id),
-          'Loading last year classes',
-        );
-
-  const [openResult, finishedResult] = await Promise.all([
-    classes.length === 0
-      ? Promise.resolve([])
-      : client
+  /*
+   * Two round trips where there were six.
+   *
+   * This read the year, then last year and this year's classes, then last year's classes, then the
+   * enrolments, then who was placed already, then everyone's attendance — each waiting on the one
+   * before. The classes are now reached through the enrolments, the years come from one list, and
+   * each student's attendance is counted inside the enrolment read. Only last year's enrolments wait,
+   * for last year's id.
+   *
+   * No list of ids goes in a URL any more either: a category's students ran to hundreds of them.
+   * And the attendance is counted in the database rather than listed, since a category's marks
+   * across the years ran past the API's 1,000-row limit and the counts came up short.
+   */
+  const [years, open, placedRows] = await Promise.all([
+    listSchoolYears(client),
+    readAll(
+      (from, to) =>
+        client
           .from('enrollments')
-          .select('class_id, students!inner(id, full_name, gender)')
-          .in(
-            'class_id',
-            classes.map((row) => row.id),
+          .select(
+            'class_id, classes!inner(name, category_id, school_year_id), students!inner(id, full_name, gender, register_entries(count))',
+            { count: 'exact' },
           )
           .is('ended_on', null)
-          .then((result) => unwrap(result, 'Loading enrolment')),
-    previousClasses.length === 0
-      ? Promise.resolve([])
-      : client
+          .eq('classes.category_id', categoryId)
+          .eq('classes.school_year_id', schoolYearId)
+          .neq('students.register_entries.attendance', 'absent')
+          .order('id')
+          .range(from, to),
+      'Loading enrolment',
+    ),
+    // Anyone already enrolled somewhere this year, in any category, is not dealt in again.
+    readAll(
+      (from, to) =>
+        client
           .from('enrollments')
-          .select('class_id, ended_on, students!inner(id, full_name, gender, is_active)')
-          .in(
-            'class_id',
-            previousClasses.map((row) => row.id),
-          )
-          .eq('end_reason', 'year_ended')
-          .then((result) => unwrap(result, 'Loading last year enrolment')),
+          .select('student_id', { count: 'exact' })
+          .eq('school_year_id', schoolYearId)
+          .is('ended_on', null)
+          .order('id')
+          .range(from, to),
+      'Checking who is placed already',
+    ),
   ]);
 
-  // Keyed by student, so someone in both lists is dealt once, from the class they are in now.
-  const candidates = new Map<Uuid, Omit<ReshuffleCandidateRow, 'attendedCount'>>();
+  const year = years.find((entry) => entry.id === schoolYearId);
+  if (year === undefined) return [];
 
-  for (const row of openResult) {
-    const student = embedded<{ id: Uuid; full_name: string; gender: 'male' | 'female' }>(
-      row.students,
-    );
+  // The year that ended most recently before this one began.
+  const previousYear = years
+    .filter((entry) => entry.endsOn < year.startsOn)
+    .sort((a, b) => b.endsOn.localeCompare(a.endsOn))[0];
+
+  const finishedRows =
+    previousYear === undefined
+      ? []
+      : await readAll(
+          (from, to) =>
+            client
+              .from('enrollments')
+              .select(
+                'class_id, ended_on, classes!inner(name, category_id, school_year_id), students!inner(id, full_name, gender, is_active, register_entries(count))',
+                { count: 'exact' },
+              )
+              .eq('end_reason', 'year_ended')
+              .eq('classes.category_id', categoryId)
+              .eq('classes.school_year_id', previousYear.id)
+              .neq('students.register_entries.attendance', 'absent')
+              .order('id')
+              .range(from, to),
+          'Loading last year enrolment',
+        );
+
+  interface CandidateStudent {
+    id: Uuid;
+    full_name: string;
+    gender: 'male' | 'female';
+    is_active?: boolean;
+    /** Sundays attended, all time: an embedded count arrives as a one-element list. */
+    register_entries: Array<{ count: number }>;
+  }
+
+  // Keyed by student, so someone in both lists is dealt once, from the class they are in now.
+  const candidates = new Map<Uuid, ReshuffleCandidateRow>();
+
+  for (const row of open) {
+    const student = embedded<CandidateStudent>(row.students);
     candidates.set(student.id, {
       studentId: student.id,
       fullName: student.full_name,
       gender: student.gender,
       previousClassId: row.class_id,
-      previousClassName: classes.find((cls) => cls.id === row.class_id)?.name ?? null,
+      previousClassName: embedded<{ name: string }>(row.classes).name,
+      attendedCount: student.register_entries[0]?.count ?? 0,
     });
   }
+
+  const placed = new Set(placedRows.map((row) => row.student_id));
 
   // Latest first, so a student reshuffled part way through last year is placed from the class they
   // finished it in.
-  const finished = [...finishedResult].sort((a, b) =>
+  const finished = [...finishedRows].sort((a, b) =>
     (b.ended_on ?? '').localeCompare(a.ended_on ?? ''),
   );
-  const finishedIds = finished.map((row) => embedded<{ id: Uuid }>(row.students).id);
-
-  // Anyone already enrolled somewhere this year, in any category, is not dealt in again.
-  const placed =
-    finishedIds.length === 0
-      ? new Set<Uuid>()
-      : new Set(
-          unwrap(
-            await client
-              .from('enrollments')
-              .select('student_id')
-              .eq('school_year_id', schoolYearId)
-              .is('ended_on', null)
-              .in('student_id', finishedIds),
-            'Checking who is placed already',
-          ).map((row) => row.student_id),
-        );
 
   for (const row of finished) {
-    const student = embedded<{
-      id: Uuid;
-      full_name: string;
-      gender: 'male' | 'female';
-      is_active: boolean;
-    }>(row.students);
-    if (!student.is_active || placed.has(student.id) || candidates.has(student.id)) continue;
+    const student = embedded<CandidateStudent>(row.students);
+    if (student.is_active !== true || placed.has(student.id) || candidates.has(student.id)) continue;
 
     candidates.set(student.id, {
       studentId: student.id,
       fullName: student.full_name,
       gender: student.gender,
       previousClassId: row.class_id,
-      previousClassName: previousClasses.find((cls) => cls.id === row.class_id)?.name ?? null,
+      previousClassName: embedded<{ name: string }>(row.classes).name,
+      attendedCount: student.register_entries[0]?.count ?? 0,
     });
   }
 
-  if (candidates.size === 0) return [];
-
-  const attended = unwrap(
-    await client
-      .from('register_entries')
-      .select('student_id')
-      .in('student_id', [...candidates.keys()])
-      .neq('attendance', 'absent'),
-    'Counting attendance',
-  );
-
-  return [...candidates.values()]
-    .map<ReshuffleCandidateRow>((row) => ({
-      ...row,
-      attendedCount: attended.filter((entry) => entry.student_id === row.studentId).length,
-    }))
-    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  return [...candidates.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
 }
 
 
@@ -1307,10 +1310,12 @@ export async function getRegisterGrid(
   quarterId: Uuid,
   on: DateOnly,
 ): Promise<RegisterGrid> {
+  // The marks come embedded in their Sundays. Asked for separately, they had to name every session,
+  // so they could only go once the sessions had arrived: two round trips where one does.
   const [sessionResult, enrolmentResult, quarterResult] = await Promise.all([
     client
       .from('class_sessions')
-      .select('*')
+      .select('*, register_entries(*)')
       .eq('class_id', classId)
       .eq('quarter_id', quarterId)
       .lte('session_date', on)
@@ -1322,7 +1327,11 @@ export async function getRegisterGrid(
     client.from('quarters').select('starts_on, ends_on').eq('id', quarterId).maybeSingle(),
   ]);
 
-  const sessions = unwrap(sessionResult, 'Loading Sundays').map(toClassSession);
+  const sessionRows = unwrap(sessionResult, 'Loading Sundays');
+  const sessions = sessionRows.map(toClassSession);
+  const entries = sessionRows.flatMap((row) =>
+    embedded<Array<Row<'register_entries'>>>(row.register_entries).map(toRegisterEntry),
+  );
   const quarter = unwrapMaybe(quarterResult, 'Loading the quarter');
 
   /*
@@ -1342,20 +1351,6 @@ export async function getRegisterGrid(
     byId.set(student.id, student);
   }
   const students = [...byId.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
-
-  const entries =
-    sessions.length === 0
-      ? []
-      : unwrap(
-          await client
-            .from('register_entries')
-            .select('*')
-            .in(
-              'class_session_id',
-              sessions.map((session) => session.id),
-            ),
-          'Loading the register',
-        ).map(toRegisterEntry);
 
   const rows = students.map((student) => {
     const cells = sessions.map((session) => ({
@@ -1409,53 +1404,71 @@ export async function getRegisterGrid(
   return { sessions, rows, sessionTotals };
 }
 
+/**
+ * Students ranked by their total score, within a class, a category or the whole school.
+ *
+ * Scoped to one school year: the one given, else the class's own, else the active one. It used to
+ * take every class in the scope from every year, so ranking a category or the whole school over a
+ * whole year added up marks from earlier years as well.
+ *
+ * One round trip, with each student's marks nested under their enrolment. The marks used to be read
+ * flat for every Sunday in scope, after two other round trips to find those Sundays — and the API
+ * returns at most 1,000 rows, so across the school that cut the marks short within a couple of
+ * Sundays and the totals came out wrong. Only the enrolments are rows now; the marks inside them are
+ * not counted against that limit.
+ */
 export async function listScoreRankings(
   client: Client,
-  scope: { classId?: Uuid; categoryId?: Uuid },
+  scope: { schoolYearId?: Uuid; classId?: Uuid; categoryId?: Uuid },
   quarterId?: Uuid,
 ): Promise<ScoreRanking[]> {
-  let classRequest = client.from('classes').select('id, name');
-  if (scope.classId !== undefined) classRequest = classRequest.eq('id', scope.classId);
+  // A class belongs to one year already, so only a wider scope needs one supplied or looked up.
+  const schoolYearId =
+    scope.schoolYearId ??
+    (scope.classId === undefined ? (await getActiveSchoolYear(client))?.id : undefined);
+  if (scope.classId === undefined && schoolYearId === undefined) return [];
+
+  let request = client
+    .from('enrollments')
+    .select(
+      'class_id, classes!inner(name, school_year_id, category_id), students!inner(*, register_entries(attendance, participation_score, classwork_score, class_sessions!inner(class_id, quarter_id, classes!inner(school_year_id, category_id))))',
+    )
+    .is('ended_on', null);
+
+  // Who is ranked: the open enrolments in the classes in scope.
+  if (scope.classId !== undefined) request = request.eq('class_id', scope.classId);
   else if (scope.categoryId !== undefined) {
-    classRequest = classRequest.eq('category_id', scope.categoryId);
+    request = request.eq('classes.category_id', scope.categoryId);
   }
+  if (schoolYearId !== undefined) request = request.eq('classes.school_year_id', schoolYearId);
 
-  const classes = unwrap(await classRequest, 'Loading classes');
-  if (classes.length === 0) return [];
+  // What counts: their marks on Sundays in the same scope, so someone who changed class part way
+  // through is ranked in this one on what they scored in it.
+  const sundays = 'students.register_entries.class_sessions';
+  if (scope.classId !== undefined) request = request.eq(`${sundays}.class_id`, scope.classId);
+  else if (scope.categoryId !== undefined) {
+    request = request.eq(`${sundays}.classes.category_id`, scope.categoryId);
+  }
+  if (schoolYearId !== undefined) {
+    request = request.eq(`${sundays}.classes.school_year_id`, schoolYearId);
+  }
+  if (quarterId !== undefined) request = request.eq(`${sundays}.quarter_id`, quarterId);
 
-  const classIds = classes.map((row) => row.id);
-
-  let sessionRequest = client.from('class_sessions').select('id').in('class_id', classIds);
-  if (quarterId !== undefined) sessionRequest = sessionRequest.eq('quarter_id', quarterId);
-
-  const [sessionResult, enrolmentResult] = await Promise.all([
-    sessionRequest,
-    client
-      .from('enrollments')
-      .select('class_id, students!inner(*)')
-      .in('class_id', classIds)
-      .is('ended_on', null),
-  ]);
-
-  const sessionIds = unwrap(sessionResult, 'Loading Sundays').map((row) => row.id);
-  const enrolments = unwrap(enrolmentResult, 'Loading the roster');
-  if (enrolments.length === 0) return [];
-
-  const entries =
-    sessionIds.length === 0
-      ? []
-      : unwrap(
-          await client
-            .from('register_entries')
-            .select('student_id, attendance, participation_score, classwork_score')
-            .in('class_session_id', sessionIds),
-          'Loading scores',
-        );
+  const enrolments = unwrap(await request, 'Loading the rankings');
 
   const scored = enrolments
     .map((row) => {
-      const student = toStudent(embedded<Row<'students'>>(row.students));
-      const marks = entries.filter((entry) => entry.student_id === student.id);
+      const studentRow = embedded<
+        Row<'students'> & {
+          register_entries: Array<{
+            attendance: AttendanceStatus;
+            participation_score: number;
+            classwork_score: number;
+          }>;
+        }
+      >(row.students);
+      const student = toStudent(studentRow);
+      const marks = studentRow.register_entries;
       const total = marks.reduce(
         (sum, entry) =>
           sum +
@@ -1469,7 +1482,7 @@ export async function listScoreRankings(
 
       return {
         student,
-        className: classes.find((cls) => cls.id === row.class_id)?.name ?? '',
+        className: embedded<{ name: string }>(row.classes).name,
         sessionsRecorded: marks.length,
         totalScore: total,
         averageScore: marks.length === 0 ? 0 : total / marks.length,
@@ -1503,32 +1516,28 @@ export async function listOfferingSummary(
   schoolYearId: Uuid,
   quarterId?: Uuid,
 ): Promise<OfferingSummaryRow[]> {
-  const classes = unwrap(
-    await client
-      .from('classes')
-      .select('id, name, categories!inner(name)')
-      .eq('school_year_id', schoolYearId)
-      .eq('is_archived', false),
-    'Loading classes',
-  );
-  if (classes.length === 0) return [];
-
+  /*
+   * Each class with its offering Sundays nested inside, in one round trip. The Sundays used to be a
+   * second query naming every class, sent once the classes had arrived; and as their own rows, a
+   * whole year of them across the school ran past the API's 1,000-row limit and the totals came up
+   * short. The filters on the embed narrow which Sundays are nested, not which classes come back.
+   */
   let request = client
-    .from('class_sessions')
-    .select('class_id, offering_amount')
-    .in(
-      'class_id',
-      classes.map((row) => row.id),
-    )
-    .not('offering_amount', 'is', null);
+    .from('classes')
+    .select('id, name, categories!inner(name), class_sessions(offering_amount)')
+    .eq('school_year_id', schoolYearId)
+    .eq('is_archived', false)
+    .not('class_sessions.offering_amount', 'is', null);
 
-  if (quarterId !== undefined) request = request.eq('quarter_id', quarterId);
+  if (quarterId !== undefined) request = request.eq('class_sessions.quarter_id', quarterId);
 
-  const sessions = unwrap(await request, 'Loading offerings');
+  const classes = unwrap(await request, 'Loading offerings');
 
   return classes
     .map<OfferingSummaryRow>((cls) => {
-      const rows = sessions.filter((row) => row.class_id === cls.id);
+      const rows = embedded<Array<{ offering_amount: number | string | null }>>(
+        cls.class_sessions,
+      );
       return {
         className: cls.name,
         categoryName: embedded<{ name: string }>(cls.categories).name,
@@ -1549,58 +1558,74 @@ export async function listQuarterReport(
   client: Client,
   schoolYearId: Uuid,
 ): Promise<QuarterReportRow[]> {
-  const quarters = unwrap(
-    await client.from('quarters').select('*').eq('school_year_id', schoolYearId).order('ordinal'),
-    'Loading the quarters',
-  );
-  if (quarters.length === 0) return [];
-
   const upTo = today();
 
-  const [sessions, visitors, visitorMarks, enrolments, absences] = await Promise.all([
+  // The quarters alongside the rest rather than before it: none of the other reads needs them, and
+  // they are usually cached.
+  const [quarters, sessions, visitors, visitorMarks, enrolments, absences] = await Promise.all([
+    listQuarters(client, schoolYearId),
     // Sundays actually reached, so a quarter still running is not judged on weeks it has not held.
     unwrapAll(
-      client
-        .from('class_sessions')
-        .select('quarter_id, session_date, classes!inner(school_year_id)')
-        .eq('classes.school_year_id', schoolYearId)
-        .lte('session_date', upTo),
+      (from, to) =>
+        client
+          .from('class_sessions')
+          .select('quarter_id, session_date, classes!inner(school_year_id)', { count: 'exact' })
+          .eq('classes.school_year_id', schoolYearId)
+          .lte('session_date', upTo)
+          .order('id')
+          .range(from, to),
       'Loading the Sundays',
     ),
     unwrapAll(
-      client
-        .from('visitors')
-        .select('id, first_seen_on, converted_student_id')
-        .eq('school_year_id', schoolYearId),
+      (from, to) =>
+        client
+          .from('visitors')
+          .select('id, first_seen_on, converted_student_id', { count: 'exact' })
+          .eq('school_year_id', schoolYearId)
+          .order('id')
+          .range(from, to),
       'Loading visitors',
     ),
     unwrapAll(
-      client
-        .from('visitor_attendance')
-        .select('visitor_id, attendance, class_sessions!inner(quarter_id, classes!inner(school_year_id))')
-        .eq('class_sessions.classes.school_year_id', schoolYearId)
-        .neq('attendance', 'absent'),
+      (from, to) =>
+        client
+          .from('visitor_attendance')
+          .select(
+            'visitor_id, attendance, class_sessions!inner(quarter_id, classes!inner(school_year_id))',
+            { count: 'exact' },
+          )
+          .eq('class_sessions.classes.school_year_id', schoolYearId)
+          .neq('attendance', 'absent')
+          .order('id')
+          .range(from, to),
       'Loading visitor attendance',
     ),
     unwrapAll(
-      client
-        .from('enrollments')
-        .select('student_id, started_on, ended_on')
-        .eq('school_year_id', schoolYearId),
+      (from, to) =>
+        client
+          .from('enrollments')
+          .select('student_id, started_on, ended_on', { count: 'exact' })
+          .eq('school_year_id', schoolYearId)
+          .order('id')
+          .range(from, to),
       'Loading enrolments',
     ),
     unwrapAll(
-      client
-        .from('register_entries')
-        .select('student_id, class_sessions!inner(quarter_id, classes!inner(school_year_id))')
-        .eq('class_sessions.classes.school_year_id', schoolYearId)
-        .eq('attendance', 'absent'),
+      (from, to) =>
+        client
+          .from('register_entries')
+          .select('student_id, class_sessions!inner(quarter_id, classes!inner(school_year_id))', {
+            count: 'exact',
+          })
+          .eq('class_sessions.classes.school_year_id', schoolYearId)
+          .eq('attendance', 'absent')
+          .order('id')
+          .range(from, to),
       'Loading absences',
     ),
   ]);
 
-  return quarters.map((quarter) => {
-    const q = toQuarter(quarter);
+  return quarters.map((q) => {
     const inQuarter = (date: DateOnly): boolean => date >= q.startsOn && date <= q.endsOn;
 
     // Counted once each, so a visitor who came four Sundays is one guest, not four.
@@ -1652,10 +1677,20 @@ function quarterOf(row: unknown): string | null {
 }
 
 /** Unwraps a query whose embedded joins defeat the generated row types. */
-async function unwrapAll(query: PromiseLike<unknown>, context: string): Promise<unknown[]> {
-  const result = (await query) as { data: unknown[] | null; error: { message: string } | null };
-  if (result.error !== null) throw new Error(`${context}: ${result.error.message}`);
-  return result.data ?? [];
+/**
+ * Every row of a report's read, as plain values the report narrows itself.
+ *
+ * Paged through `readAll`: these are whole-year reads across the school, which pass the API's 1,000-row
+ * limit within weeks, and taking only what one request returned made every total built on them low.
+ */
+async function unwrapAll(
+  page: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: unknown; error: PostgrestError | null; count: number | null }>,
+  context: string,
+): Promise<unknown[]> {
+  return (await readAll(page, context)) as unknown[];
 }
 
 /**
@@ -1674,28 +1709,28 @@ export async function listVisitorsByClass(
   schoolYearId: Uuid,
   quarterId?: Uuid,
 ): Promise<VisitorByClassRow[]> {
-  let marks = client
-    .from('visitor_attendance')
-    .select(
-      'visitor_id, visitors!inner(id, converted_student_id), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id, categories!inner(name)))',
-    )
-    .eq('class_sessions.classes.school_year_id', schoolYearId)
-    // Absent visitors were expected but did not come, so they are not guests the class received.
-    .neq('attendance', 'absent');
+  const marks = (from: number, to: number) => {
+    let request = client
+      .from('visitor_attendance')
+      .select(
+        'visitor_id, visitors!inner(id, converted_student_id), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id, categories!inner(name)))',
+        { count: 'exact' },
+      )
+      .eq('class_sessions.classes.school_year_id', schoolYearId)
+      // Absent visitors were expected but did not come, so they are not guests the class received.
+      .neq('attendance', 'absent');
 
-  if (quarterId !== undefined) marks = marks.eq('class_sessions.quarter_id', quarterId);
+    if (quarterId !== undefined) request = request.eq('class_sessions.quarter_id', quarterId);
+    return request.order('id').range(from, to);
+  };
 
-  const [rows, quarterRows] = await Promise.all([
+  // The quarters through the cache, alongside the marks.
+  const [rows, quarters] = await Promise.all([
     unwrapAll(marks, 'Loading visitor attendance'),
-    unwrapAll(
-      client.from('quarters').select('id, label').eq('school_year_id', schoolYearId).order('ordinal'),
-      'Loading quarters',
-    ),
+    listQuarters(client, schoolYearId),
   ]);
 
-  const quarterLabels = new Map(
-    (quarterRows as Array<{ id: string; label: string }>).map((row) => [row.id, row.label]),
-  );
+  const quarterLabels = new Map(quarters.map((quarter) => [quarter.id, quarter.label]));
 
   interface Group {
     classId: Uuid;
@@ -1778,17 +1813,53 @@ export async function listFrequentAbsences(
   schoolYearId: Uuid,
   quarterId?: Uuid,
 ): Promise<FrequentAbsenceRow[]> {
-  let request = client
-    .from('register_entries')
-    .select(
-      'student_id, students!inner(*), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id))',
-    )
-    .eq('class_sessions.classes.school_year_id', schoolYearId)
-    .eq('attendance', 'absent');
+  const absences = (from: number, to: number) => {
+    let request = client
+      .from('register_entries')
+      .select(
+        'student_id, students!inner(*), class_sessions!inner(quarter_id, class_id, classes!inner(name, school_year_id))',
+        { count: 'exact' },
+      )
+      .eq('class_sessions.classes.school_year_id', schoolYearId)
+      .eq('attendance', 'absent');
 
-  if (quarterId !== undefined) request = request.eq('class_sessions.quarter_id', quarterId);
+    if (quarterId !== undefined) request = request.eq('class_sessions.quarter_id', quarterId);
+    return request.order('id').range(from, to);
+  };
 
-  const rows = await unwrapAll(request, 'Loading absences');
+  /*
+   * The denominator: Sundays each class actually held, so "8 absences" can be read against how many
+   * chances there were.
+   *
+   * Read alongside the absences rather than after them, which it never depended on. Counted per
+   * class in the database, too: listed as rows, a year of Sundays across the school ran past the
+   * API's 1,000-row limit and later classes were reported as having held none. The filters on the
+   * embed narrow which Sundays are counted, not which classes come back.
+   */
+  let heldRequest = client
+    .from('classes')
+    .select('id, class_sessions(count)')
+    .eq('school_year_id', schoolYearId)
+    .lte('class_sessions.session_date', today());
+  if (quarterId !== undefined) {
+    heldRequest = heldRequest.eq('class_sessions.quarter_id', quarterId);
+  }
+
+  const [rows, heldResult] = await Promise.all([
+    unwrapAll(absences, 'Loading absences'),
+    heldRequest,
+  ]);
+
+  const heldByClass = new Map<string, number>(
+    unwrap(heldResult, 'Loading the Sundays').map(
+      (row) =>
+        [
+          row.id,
+          // An embedded count arrives as a one-element list, `[{ count }]`.
+          embedded<Array<{ count: number }>>(row.class_sessions)[0]?.count ?? 0,
+        ] as const,
+    ),
+  );
 
   const byStudent = new Map<string, { row: FrequentAbsenceRow; classId: string }>();
 
@@ -1818,24 +1889,6 @@ export async function listFrequentAbsences(
   const concerning = [...byStudent.values()].filter((entry) => isFrequentlyAbsent(entry.row.absences));
   if (concerning.length === 0) return [];
 
-  // The denominator: Sundays each of these classes actually held, so "8 absences" can be read
-  // against how many chances there were.
-  const held = await unwrapAll(
-    client
-      .from('class_sessions')
-      .select('class_id, quarter_id, classes!inner(school_year_id)')
-      .eq('classes.school_year_id', schoolYearId)
-      .lte('session_date', today()),
-    'Loading the Sundays',
-  );
-
-  const heldByClass = new Map<string, number>();
-  for (const raw of held) {
-    const row = raw as { class_id: string; quarter_id: string };
-    if (quarterId !== undefined && row.quarter_id !== quarterId) continue;
-    heldByClass.set(row.class_id, (heldByClass.get(row.class_id) ?? 0) + 1);
-  }
-
   return concerning
     .map((entry) => ({ ...entry.row, sundaysHeld: heldByClass.get(entry.classId) ?? 0 }))
     .sort((a, b) => b.absences - a.absences || a.student.fullName.localeCompare(b.student.fullName));
@@ -1852,56 +1905,63 @@ export async function listWorkforceReport(
   schoolYearId: Uuid,
   quarterId?: Uuid,
 ): Promise<WorkforceReportRow[]> {
-  const profiles = unwrap(
-    await client
-      .from('profiles')
-      .select('*')
-      .eq('is_active', true)
-      .order('full_name'),
-    'Loading the workforce',
-  );
-  if (profiles.length === 0) return [];
-
   const upTo = today();
 
-  let prepSessions = client
-    .from('prep_sessions')
-    .select('id, quarter_id')
-    .eq('school_year_id', schoolYearId)
-    .lte('session_date', upTo);
-  if (quarterId !== undefined) prepSessions = prepSessions.eq('quarter_id', quarterId);
+  const prepSessions = (from: number, to: number) => {
+    let request = client
+      .from('prep_sessions')
+      .select('id, quarter_id', { count: 'exact' })
+      .eq('school_year_id', schoolYearId)
+      .lte('session_date', upTo);
+    if (quarterId !== undefined) request = request.eq('quarter_id', quarterId);
+    return request.order('id').range(from, to);
+  };
 
-  let sundayMarks = client
-    .from('sunday_attendance')
-    .select('profile_id, status, quarter_id')
-    .eq('school_year_id', schoolYearId);
-  if (quarterId !== undefined) sundayMarks = sundayMarks.eq('quarter_id', quarterId);
+  const sundayMarks = (from: number, to: number) => {
+    let request = client
+      .from('sunday_attendance')
+      .select('profile_id, status, quarter_id', { count: 'exact' })
+      .eq('school_year_id', schoolYearId);
+    if (quarterId !== undefined) request = request.eq('quarter_id', quarterId);
+    return request.order('id').range(from, to);
+  };
 
-  const [preps, sundays, assignments] = await Promise.all([
+  // The same Thursdays as `prepSessions`, reached through the join rather than by their ids, which
+  // had to be fetched first.
+  const prepAttendance = (from: number, to: number) => {
+    let request = client
+      .from('prep_attendance')
+      .select('profile_id, status, prep_sessions!inner(school_year_id, session_date, quarter_id)', {
+        count: 'exact',
+      })
+      .eq('prep_sessions.school_year_id', schoolYearId)
+      .lte('prep_sessions.session_date', upTo)
+      .neq('status', 'absent');
+    if (quarterId !== undefined) request = request.eq('prep_sessions.quarter_id', quarterId);
+    return request.order('id').range(from, to);
+  };
+
+  // Everything at once. This was the workforce, then three reads, then the prep marks: three round
+  // trips one after the other, though nothing but the marks depended on anything before it.
+  const [profileResult, preps, sundays, assignments, prepMarks] = await Promise.all([
+    client.from('profiles').select('*').eq('is_active', true).order('full_name'),
     unwrapAll(prepSessions, 'Loading the prep sessions'),
     unwrapAll(sundayMarks, 'Loading Sunday attendance'),
     unwrapAll(
-      client
-        .from('class_assignments')
-        .select('profile_id, classes!inner(name)')
-        .eq('school_year_id', schoolYearId),
+      (from, to) =>
+        client
+          .from('class_assignments')
+          .select('profile_id, classes!inner(name)', { count: 'exact' })
+          .eq('school_year_id', schoolYearId)
+          .order('id')
+          .range(from, to),
       'Loading class assignments',
     ),
+    unwrapAll(prepAttendance, 'Loading prep attendance'),
   ]);
 
-  const prepIds = preps.map((row) => (row as { id: string }).id);
-
-  const prepMarks =
-    prepIds.length === 0
-      ? []
-      : await unwrapAll(
-          client
-            .from('prep_attendance')
-            .select('profile_id, status')
-            .in('prep_session_id', prepIds)
-            .neq('status', 'absent'),
-          'Loading prep attendance',
-        );
+  const profiles = unwrap(profileResult, 'Loading the workforce');
+  if (profiles.length === 0) return [];
 
   const prepByProfile = tally(prepMarks, 'profile_id');
   const sundayAttended = tally(
@@ -2186,21 +2246,32 @@ export async function listArchivedClasses(client: Client): Promise<ArchivedClass
  * category, so that is the whole search.
  */
 export async function listClassYears(client: Client, classId: Uuid): Promise<ClassYearLink[]> {
-  const start = unwrapMaybe(
-    await client.from('classes').select('category_id').eq('id', classId).maybeSingle(),
-    'Loading the class',
-  );
-  if (start === null) return [];
-
-  const [rowResult, years] = await Promise.all([
+  // The category's classes reached through the class itself, rather than reading its category first
+  // and then asking for that category's classes: one round trip where it was two, on the page the
+  // class opens on.
+  const [startResult, years] = await Promise.all([
     client
       .from('classes')
-      .select('id, name, school_year_id, is_archived, carried_from_class_id')
-      .eq('category_id', start.category_id),
+      .select(
+        'categories!inner(classes(id, name, school_year_id, is_archived, carried_from_class_id))',
+      )
+      .eq('id', classId)
+      .maybeSingle(),
     listSchoolYears(client),
   ]);
 
-  const rows = unwrap(rowResult, 'Loading the class across years');
+  const start = unwrapMaybe(startResult, 'Loading the class across years');
+  if (start === null) return [];
+
+  const rows = embedded<{
+    classes: Array<{
+      id: Uuid;
+      name: string;
+      school_year_id: Uuid;
+      is_archived: boolean;
+      carried_from_class_id: Uuid | null;
+    }>;
+  }>(start.categories).classes;
   const byId = new Map(rows.map((row) => [row.id, row]));
   const successorOf = new Map(
     rows.flatMap((row) =>

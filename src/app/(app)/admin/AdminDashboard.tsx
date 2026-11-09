@@ -12,6 +12,7 @@ import {
   UserRoundPlus,
   Users,
 } from 'lucide-react';
+import { useSession } from '@/components/layout/SessionProvider';
 import { Card, EmptyState, Skeleton } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
@@ -31,6 +32,15 @@ const NAMED_OUTSTANDING = 3;
  */
 export function AdminDashboard() {
   const repository = useMemo(() => getRepository(), []);
+  const { session } = useSession();
+  /*
+   * The Sunday report's year, from the shell rather than from the overview.
+   *
+   * It used to wait for the overview to arrive and take the year from there, so the report could not
+   * ask for anything until the overview had finished — two loads one after the other on the first
+   * screen anyone opens. The shell already holds the same active year, so both now load at once.
+   */
+  const schoolYearId = session?.schoolYearId ?? null;
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -69,20 +79,28 @@ export function AdminDashboard() {
     );
   }
 
-  if (overview === null) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-20 w-full" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {[0, 1, 2, 3, 4, 5].map((n) => (
-            <Skeleton key={n} className="h-32 w-full" />
-          ))}
-        </div>
-        <Skeleton className="h-96 w-full" />
-      </div>
-    );
-  }
+  return (
+    <div className="space-y-4">
+      {overview === null ? (
+        <>
+          <Skeleton className="h-20 w-full" />
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <Skeleton key={n} className="h-32 w-full" />
+            ))}
+          </div>
+        </>
+      ) : (
+        <Overview overview={overview} />
+      )}
 
+      {schoolYearId === null ? null : <SundayReport schoolYearId={schoolYearId} />}
+    </div>
+  );
+}
+
+/** The year strip and the six figures beneath it. */
+function Overview({ overview }: { overview: AdminOverview }) {
   const totalStudents = overview.enrolmentByCategory.reduce(
     (sum, entry) => sum + entry.students,
     0,
@@ -91,7 +109,7 @@ export function AdminDashboard() {
   const unnamed = outstanding.length - NAMED_OUTSTANDING;
 
   return (
-    <div className="space-y-4">
+    <>
       <YearStrip overview={overview} />
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -155,9 +173,7 @@ export function AdminDashboard() {
           link={{ href: '/admin/classes', label: 'View classes' }}
         />
       </div>
-
-      <SundayReport schoolYearId={overview.year.id} />
-    </div>
+    </>
   );
 }
 

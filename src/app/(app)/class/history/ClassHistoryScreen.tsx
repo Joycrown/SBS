@@ -36,21 +36,22 @@ export function ClassHistoryScreen({ classId }: { classId: Uuid }) {
         const year = await repository.getActiveSchoolYear();
         if (year === null) throw new Error('No active school year');
 
-        const [context, quarters, current] = await Promise.all([
-          repository.getClass(classId),
+        // Cached, so the quarter is known straight away and the class and its history can be asked
+        // for together, rather than the history waiting on the class.
+        const [quarters, current] = await Promise.all([
           repository.listQuarters(year.id),
           repository.getCurrentQuarter(year.id, TODAY),
         ]);
-        if (context === null) throw new Error('Class not found');
 
         const activeQuarterId = quarterId ?? current?.id ?? quarters[0]?.id;
         if (activeQuarterId === undefined) throw new Error('No quarters defined');
 
-        const history = await repository.listClassSessionSummaries(
-          classId,
-          activeQuarterId,
-          TODAY,
-        );
+        const [context, history] = await Promise.all([
+          repository.getClass(classId),
+          repository.listClassSessionSummaries(classId, activeQuarterId, TODAY),
+        ]);
+        if (context === null) throw new Error('Class not found');
+
         setState({ context, quarters, activeQuarterId, history });
       } catch (error) {
         setLoadError(loadFailureMessage(error, 'the class history'));

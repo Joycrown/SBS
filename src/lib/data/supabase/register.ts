@@ -1,4 +1,5 @@
 import type {
+  AttendanceStatus,
   CategoryCode,
   ClassSession,
   DateOnly,
@@ -22,7 +23,15 @@ import {
   toVisitor,
   toVisitorAttendance,
 } from '@/lib/supabase/mappers';
-import { embedded, unwrap, unwrapMaybe, type Client, type Update } from '@/lib/supabase/typed';
+import {
+  embedded,
+  unwrap,
+  unwrapMaybe,
+  type Client,
+  type Row,
+  type Update,
+} from '@/lib/supabase/typed';
+import { getClassSession } from './core';
 import { CONVERSION_THRESHOLD, requireActingProfileId, scoresFor } from './shared';
 import { createStudent } from './students';
 
@@ -84,39 +93,30 @@ export async function saveSessionOffering(
 export async function listSessionVisitors(
   client: Client,
   classSessionId: Uuid,
+  known?: Pick<ClassSession, 'classId' | 'sessionDate'>,
 ): Promise<VisitorRosterRow[]> {
-  const session = unwrapMaybe(
-    await client
-      .from('class_sessions')
-      .select('class_id, session_date')
-      .eq('id', classSessionId)
-      .maybeSingle(),
-    'Loading the session',
-  );
+  const session = known ?? (await getClassSession(client, classSessionId));
   if (session === null) return [];
 
+  /*
+   * Every mark for these visitors comes embedded, not just this session's: the conversion count spans
+   * all Sundays. It used to be a separate query naming each visitor, which could only be sent once
+   * the visitors had arrived — with the session lookup, three round trips one after the other on the
+   * register, and now one when the screen passes the session it already holds.
+   */
   const visitors = unwrap(
     await client
       .from('visitors')
-      .select('*')
-      .eq('class_id', session.class_id)
+      .select('*, visitor_attendance(*)')
+      .eq('class_id', session.classId)
       .is('converted_student_id', null)
-      .lte('first_seen_on', session.session_date)
+      .lte('first_seen_on', session.sessionDate)
       .order('first_seen_on', { ascending: false }),
     'Loading visitors',
   );
-  if (visitors.length === 0) return [];
-
-  const visitorIds = visitors.map((row) => row.id);
-
-  // Every mark for these visitors, not just this session: the conversion count spans all Sundays.
-  const attendance = unwrap(
-    await client.from('visitor_attendance').select('*').in('visitor_id', visitorIds),
-    'Loading visitor attendance',
-  );
 
   return visitors.map((row) => {
-    const marks = attendance.filter((entry) => entry.visitor_id === row.id);
+    const marks = embedded<Array<Row<'visitor_attendance'>>>(row.visitor_attendance);
     const attended = marks.filter((entry) => entry.attendance !== 'absent').length;
     const forSession = marks.find((entry) => entry.class_session_id === classSessionId);
 
@@ -310,26 +310,19 @@ export async function listClassVisitors(
   client: Client,
   classId: Uuid,
 ): Promise<VisitorRecord[]> {
+  // Their marks embedded, rather than asked for afterwards by naming every visitor: one round trip
+  // instead of two, on the class's landing screen and its roster.
   const visitors = unwrap(
-    await client.from('visitors').select('*').eq('class_id', classId),
-    'Loading visitors',
-  );
-  if (visitors.length === 0) return [];
-
-  const attendance = unwrap(
     await client
-      .from('visitor_attendance')
-      .select('visitor_id, attendance')
-      .in(
-        'visitor_id',
-        visitors.map((row) => row.id),
-      ),
-    'Loading visitor attendance',
+      .from('visitors')
+      .select('*, visitor_attendance(attendance)')
+      .eq('class_id', classId),
+    'Loading visitors',
   );
 
   return visitors
     .map((row) => {
-      const marks = attendance.filter((entry) => entry.visitor_id === row.id);
+      const marks = embedded<Array<{ attendance: AttendanceStatus }>>(row.visitor_attendance);
       const attended = marks.filter((entry) => entry.attendance !== 'absent').length;
 
       return {

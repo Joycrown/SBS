@@ -52,9 +52,22 @@ export function ClassesScreen() {
       setLoadError(null);
 
       try {
-        const [allYears, categories] = await Promise.all([
+        /*
+         * The year to show is nearly always known before the list of years arrives — the one picked,
+         * else the active year, which is cached — so its classes load alongside the list rather than
+         * after it. They are read again below only in the rare case the guess was wrong.
+         */
+        const active = await repository.getActiveSchoolYear();
+        const guessId = yearId ?? active?.id;
+        const guessIsCurrent = guessId !== undefined && guessId === active?.id;
+
+        const [allYears, categories, guessedClasses, guessedArchived] = await Promise.all([
           repository.listSchoolYears(),
           repository.listCategories(),
+          guessId === undefined
+            ? Promise.resolve(null)
+            : repository.listClasses(guessId, undefined, { includeArchived: !guessIsCurrent }),
+          guessIsCurrent ? repository.listArchivedClasses() : Promise.resolve([]),
         ]);
 
         const years = allYears.filter((entry) => entry.status !== 'draft');
@@ -68,10 +81,13 @@ export function ClassesScreen() {
 
         // A past year is shown whole, archived classes included, since it is a record. This year
         // shows the classes running, with the archived ones listed apart so they can be brought back.
-        const [classes, archived] = await Promise.all([
-          repository.listClasses(year.id, undefined, { includeArchived: !isCurrent }),
-          isCurrent ? repository.listArchivedClasses() : Promise.resolve([]),
-        ]);
+        const [classes, archived] =
+          guessedClasses !== null && year.id === guessId && isCurrent === guessIsCurrent
+            ? ([guessedClasses, guessedArchived] as const)
+            : await Promise.all([
+                repository.listClasses(year.id, undefined, { includeArchived: !isCurrent }),
+                isCurrent ? repository.listArchivedClasses() : Promise.resolve([]),
+              ]);
 
         setState({ years, year, categories, classes, archived });
       } catch (error) {
