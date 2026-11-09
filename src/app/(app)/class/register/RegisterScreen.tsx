@@ -124,9 +124,11 @@ export function RegisterScreen({ classId }: { classId: Uuid }) {
           sessions[0];
         if (session === undefined) throw new Error('No sessions for this quarter');
 
+        // Handed the session already in hand, so neither has to fetch it again to learn its class
+        // and date: one round trip for both, where it was three.
         const [roster, visitors] = await Promise.all([
-          repository.getRoster(session.id),
-          repository.listSessionVisitors(session.id),
+          repository.getRoster(session.id, session.classId),
+          repository.listSessionVisitors(session.id, session),
         ]);
 
         nameById.current = new Map([

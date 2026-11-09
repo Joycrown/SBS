@@ -95,6 +95,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
+  /*
+   * Starts the bootstrap while this first renders, rather than waiting for the effect below.
+   *
+   * Effects run only once the whole page has hydrated, which on a low-end phone is a noticeable
+   * stretch spent with the network idle. Every screen is waiting on this one request, so it goes out
+   * as early as the browser can send it. The effect then picks up the same cached promise. Browser
+   * only: on the server there is no session to load.
+   */
+  useState(() => {
+    if (typeof window !== 'undefined') void loadSession().catch(() => undefined);
+  });
+
   const retry = useCallback(() => {
     // Without this the retry re-awaits the same rejected promise and fails identically.
     invalidateSession();

@@ -34,14 +34,29 @@ import {
   type Row,
 } from '@/lib/supabase/typed';
 import { sessionScore } from '@/lib/domain/scoring';
-import { cachedRead, seedCachedRead } from './shared';
+import { cachedRead, seedActingProfileId, seedCachedRead } from './shared';
 
 /**
  * Reads shared by most screens. Every query goes through RLS, so a workforce member's results are
  * already scoped to their class without the query saying so.
  */
 
+/**
+ * The signed-in user as `session_bootstrap` last resolved them, per client.
+ *
+ * The prep, attendance and pass screens ask for the user to learn their own profile id, and the
+ * lookup below is four serial round trips — the first to the auth server — for an answer the shell
+ * already holds. The prep room repeated it on every poll. Held per client for the same reason the
+ * reference cache is: on the server each request has its own client, so nothing crosses between
+ * people. Every bootstrap replaces it, so a different person signing in on the same tab gets their
+ * own.
+ */
+const bootstrappedUsers = new WeakMap<object, SessionUser>();
+
 export async function getSessionUser(client: Client): Promise<SessionUser | null> {
+  const known = bootstrappedUsers.get(client);
+  if (known !== undefined) return known;
+
   const { data: auth } = await client.auth.getUser();
   const authUserId: string | undefined = auth.user?.id;
   if (authUserId === undefined) return null;
@@ -102,21 +117,38 @@ export async function getSessionBootstrap(
   // function actually composes.
   const payload = data as unknown as BootstrapPayload | null;
   // No profile row: the account exists in Auth but nothing is linked to it.
-  if (payload === null || payload.profile === null) return null;
+  if (payload === null || payload.profile === null) {
+    // Whoever was held before is not who is signed in now.
+    bootstrappedUsers.delete(client);
+    return null;
+  }
 
   const assignedClass = payload.assigned_class;
   const year = payload.year === null ? null : toSchoolYear(payload.year);
+  const user: SessionUser = {
+    profile: toProfile(payload.profile),
+    roles: payload.roles,
+    assignment: payload.assignment === null ? null : toClassAssignment(payload.assignment),
+  };
+
+  // Answers `getSessionUser` from here on, which the prep and attendance screens open with.
+  bootstrappedUsers.set(client, user);
 
   // The screens still ask for the year through `getActiveSchoolYear`; filing it here means that ask
   // is answered from memory rather than costing the round trip this call just avoided.
   seedCachedRead(client, 'activeSchoolYear', year);
 
+  // The same for the year's quarters, which most screens list before anything else. Absent from a
+  // database that has not run migration 0028, in which case they are fetched when first asked for.
+  if (year !== null && Array.isArray(payload.quarters)) {
+    seedCachedRead(client, `quarters:${year.id}`, payload.quarters.map(toQuarter));
+  }
+
+  // Saves record who made them; the first one would otherwise go to the auth server to find out.
+  seedActingProfileId(client, payload.profile.id);
+
   return {
-    user: {
-      profile: toProfile(payload.profile),
-      roles: payload.roles,
-      assignment: payload.assignment === null ? null : toClassAssignment(payload.assignment),
-    },
+    user,
     year,
     quarter: payload.quarter === null ? null : toQuarter(payload.quarter),
     assignedClass:
@@ -146,6 +178,8 @@ interface BootstrapPayload {
   } | null;
   year: Row<'school_years'> | null;
   quarter: Row<'quarters'> | null;
+  /** Every quarter of the active year, in order. Optional: added by migration 0028. */
+  quarters?: Array<Row<'quarters'>>;
 }
 
 /** The pre-RPC path, kept only so an un-migrated database still loads. */
@@ -173,18 +207,24 @@ async function bootstrapByParts(
 
 /**
  * Cached: nearly every screen awaits this before it can issue any other query, so it is the one read
- * that is always on the critical path. It changes a few times a year, and the cache expires in
- * seconds, so activating a new year still takes effect straight away.
+ * that is always on the critical path. It changes a few times a year. Activating or editing a year
+ * in this tab drops the cache, so that takes effect straight away; a change made elsewhere shows
+ * from the next screen opened, because a stale copy is refreshed behind the screen that read it.
  */
 export async function getActiveSchoolYear(client: Client): Promise<SchoolYear | null> {
-  return cachedRead(client, 'activeSchoolYear', async () => {
-    const row = unwrapMaybe(
-      await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
-      'Loading the active school year',
-    );
+  return cachedRead(
+    client,
+    'activeSchoolYear',
+    async () => {
+      const row = unwrapMaybe(
+        await client.from('school_years').select('*').eq('status', 'active').maybeSingle(),
+        'Loading the active school year',
+      );
 
-    return row === null ? null : toSchoolYear(row);
-  });
+      return row === null ? null : toSchoolYear(row);
+    },
+    { serveStale: true },
+  );
 }
 
 export async function listSchoolYears(client: Client): Promise<SchoolYear[]> {
@@ -198,18 +238,23 @@ export async function listSchoolYears(client: Client): Promise<SchoolYear[]> {
 
 /** Cached: the quarter calendar is fixed once the year is set up, and several screens chain off it. */
 export async function listQuarters(client: Client, schoolYearId: Uuid): Promise<Quarter[]> {
-  return cachedRead(client, `quarters:${schoolYearId}`, async () => {
-    const rows = unwrap(
-      await client
-        .from('quarters')
-        .select('*')
-        .eq('school_year_id', schoolYearId)
-        .order('ordinal'),
-      'Loading quarters',
-    );
+  return cachedRead(
+    client,
+    `quarters:${schoolYearId}`,
+    async () => {
+      const rows = unwrap(
+        await client
+          .from('quarters')
+          .select('*')
+          .eq('school_year_id', schoolYearId)
+          .order('ordinal'),
+        'Loading quarters',
+      );
 
-    return rows.map(toQuarter);
-  });
+      return rows.map(toQuarter);
+    },
+    { serveStale: true },
+  );
 }
 
 export async function getCurrentQuarter(
@@ -226,14 +271,19 @@ export async function getCurrentQuarter(
 
 /** Cached: the five age categories are fixed reference data that no screen writes. */
 export async function listCategories(client: Client): Promise<Category[]> {
-  return cachedRead(client, 'categories', async () => {
-    const rows = unwrap(
-      await client.from('categories').select('*').order('display_order'),
-      'Loading categories',
-    );
+  return cachedRead(
+    client,
+    'categories',
+    async () => {
+      const rows = unwrap(
+        await client.from('categories').select('*').order('display_order'),
+        'Loading categories',
+      );
 
-    return rows.map(toCategory);
-  });
+      return rows.map(toCategory);
+    },
+    { serveStale: true },
+  );
 }
 
 export async function listClasses(
@@ -242,10 +292,16 @@ export async function listClasses(
   categoryId?: Uuid,
   options: { includeArchived?: boolean } = {},
 ): Promise<ClassWithContext[]> {
+  /*
+   * Each class with its workforce nested inside and its open enrolments counted, in one round trip.
+   * Those used to be two more queries naming every class, which had to wait for the classes to
+   * arrive. The filter on the enrolment embed narrows what is counted, not which classes come back.
+   */
   let query = client
     .from('classes')
-    .select('*, categories!inner(*)')
+    .select('*, categories!inner(*), class_assignments(*, profiles!inner(*)), enrollments(count)')
     .eq('school_year_id', schoolYearId)
+    .is('enrollments.ended_on', null)
     .order('name');
 
   // Every pick list and count wants the classes that are running. The Classes screen asks for the
@@ -254,43 +310,32 @@ export async function listClasses(
   if (categoryId !== undefined) query = query.eq('category_id', categoryId);
 
   const rows = unwrap(await query, 'Loading classes');
-  const classIds = rows.map((row) => row.id);
-  if (classIds.length === 0) return [];
-
-  // Two extra queries rather than one per class: a category has a handful of classes, and this
-  // keeps the request count flat as the school grows.
-  const [assignments, enrolments] = await Promise.all([
-    client.from('class_assignments').select('*, profiles!inner(*)').in('class_id', classIds),
-    client.from('enrollments').select('class_id').in('class_id', classIds).is('ended_on', null),
-  ]);
-
-  const assignmentRows = unwrap(assignments, 'Loading class workforce');
-  const enrolmentRows = unwrap(enrolments, 'Counting enrolment');
 
   return rows.map((row) => ({
     class: toClass(row),
     category: toCategory(embedded<Row<'categories'>>(row.categories)),
-    assignments: assignmentRows
-      .filter((entry) => entry.class_id === row.id)
-      .map((entry) => ({
-        assignment: toClassAssignment(embedded<Row<'class_assignments'>>(entry)),
-        profile: toProfile(embedded<Row<'profiles'>>(entry.profiles)),
-      })),
-    enrolledCount: enrolmentRows.filter((entry) => entry.class_id === row.id).length,
+    assignments: embedded<Array<Row<'class_assignments'> & { profiles: Row<'profiles'> }>>(
+      row.class_assignments,
+    ).map((entry) => ({
+      assignment: toClassAssignment(entry),
+      profile: toProfile(entry.profiles),
+    })),
+    // An embedded count arrives as a one-element list, `[{ count }]`.
+    enrolledCount: embedded<Array<{ count: number }>>(row.enrollments)[0]?.count ?? 0,
   }));
 }
 
 export async function getClass(client: Client, classId: Uuid): Promise<ClassWithContext | null> {
-  const row = unwrapMaybe(
-    await client.from('classes').select('*, categories!inner(*)').eq('id', classId).maybeSingle(),
-    'Loading the class',
-  );
-  if (row === null) return null;
-
-  const [assignments, enrolments] = await Promise.all([
+  // All three at once: the workforce and the enrolment count are keyed on the id the caller passed,
+  // not on anything the class row returns, so waiting for it first only added a round trip.
+  const [classResult, assignments, enrolments] = await Promise.all([
+    client.from('classes').select('*, categories!inner(*)').eq('id', classId).maybeSingle(),
     client.from('class_assignments').select('*, profiles!inner(*)').eq('class_id', classId),
     client.from('enrollments').select('id').eq('class_id', classId).is('ended_on', null),
   ]);
+
+  const row = unwrapMaybe(classResult, 'Loading the class');
+  if (row === null) return null;
 
   return {
     class: toClass(row),
@@ -351,7 +396,17 @@ export async function getSessionForDate(
   return row === null ? null : toClassSession(row);
 }
 
-export async function getRoster(client: Client, classSessionId: Uuid): Promise<RosterRow[]> {
+/**
+ * The register's roster. With the session's class supplied it is one round trip; without it, the
+ * session is read first to learn the class.
+ */
+export async function getRoster(
+  client: Client,
+  classSessionId: Uuid,
+  classId?: Uuid,
+): Promise<RosterRow[]> {
+  if (classId !== undefined) return rosterFor(client, classSessionId, classId);
+
   const { rows } = await rosterAndSession(client, classSessionId);
   return rows;
 }
@@ -360,8 +415,9 @@ export async function getRoster(client: Client, classSessionId: Uuid): Promise<R
  * The roster and the session it belongs to, in two round trips rather than three.
  *
  * The roster needs the session's `class_id` before it can ask for enrolments, so that read is
- * genuinely sequential. What was wasteful was `getClassSummary` calling `getRoster` and then
- * fetching the same session again for the offering — a third trip for a row already in hand.
+ * genuinely sequential when only the session id is known. What was wasteful was `getClassSummary`
+ * calling `getRoster` and then fetching the same session again for the offering — a third trip for
+ * a row already in hand.
  */
 async function rosterAndSession(
   client: Client,
@@ -370,11 +426,20 @@ async function rosterAndSession(
   const session = await getClassSession(client, classSessionId);
   if (session === null) return { rows: [], session: null };
 
+  return { rows: await rosterFor(client, classSessionId, session.classId), session };
+}
+
+/** A session's roster once its class is known: the enrolments and the marks, read together. */
+async function rosterFor(
+  client: Client,
+  classSessionId: Uuid,
+  classId: Uuid,
+): Promise<RosterRow[]> {
   const [enrolments, entries] = await Promise.all([
     client
       .from('enrollments')
       .select('*, students!inner(*)')
-      .eq('class_id', session.classId)
+      .eq('class_id', classId)
       .is('ended_on', null),
     client.from('register_entries').select('*').eq('class_session_id', classSessionId),
   ]);
@@ -392,7 +457,7 @@ async function rosterAndSession(
     }))
     .sort((a, b) => a.student.fullName.localeCompare(b.student.fullName));
 
-  return { rows, session };
+  return rows;
 }
 
 export async function getClassSummary(

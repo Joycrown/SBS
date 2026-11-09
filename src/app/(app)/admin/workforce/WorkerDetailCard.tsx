@@ -69,21 +69,20 @@ export function WorkerDetailCard({
   const [emailTarget, setEmailTarget] = useState<ChangeEmailTarget | null>(null);
 
   const load = useCallback(async () => {
-    const [record, year, me, held] = await Promise.all([
+    const [record, year, me, held, next] = await Promise.all([
       repository.getWorkerDetail(profileId, schoolYearId),
       repository.getActiveSchoolYear(),
       repository.getSessionUser(),
       // Roles are only readable by a Super Admin, so an admin viewing this gets an empty list and
       // the toggle it gates is hidden anyway.
       repository.listProfileRoles(profileId).catch(() => [] as AppRole[]),
+      // Granting concerns the *next* Thursday, which may not be today's — so it is loaded here
+      // rather than taken from the shared day, alongside the rest since it needs only the year.
+      // Anything missing hides the action rather than showing a dead button.
+      repository.getNextPrepSession(schoolYearId, TODAY).catch(() => null),
     ]);
     setDetail(record);
     setRoles(held);
-
-    // Granting concerns the *next* Thursday, which may not be today's — so it is loaded here rather
-    // than taken from the shared day. Anything missing hides the action rather than showing a dead
-    // button.
-    const next = await repository.getNextPrepSession(schoolYearId, TODAY).catch(() => null);
 
     if (next === null || year === null || me === null) {
       setGrant(null);

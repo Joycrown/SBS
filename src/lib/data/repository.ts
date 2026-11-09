@@ -710,7 +710,14 @@ export interface Repository {
    * in the quarter, so a past quarter still shows who was there.
    */
   getRegisterGrid(classId: Uuid, quarterId: Uuid, today: DateOnly): Promise<RegisterGrid>;
-  listScoreRankings(scope: { classId?: Uuid; categoryId?: Uuid }, quarterId?: Uuid): Promise<ScoreRanking[]>;
+  /**
+   * Students ranked by total score within a class, a category or the whole school, over one school
+   * year: `schoolYearId` when given, else the class's own year, else the active one.
+   */
+  listScoreRankings(
+    scope: { schoolYearId?: Uuid; classId?: Uuid; categoryId?: Uuid },
+    quarterId?: Uuid,
+  ): Promise<ScoreRanking[]>;
   listOfferingSummary(schoolYearId: Uuid, quarterId?: Uuid): Promise<OfferingSummaryRow[]>;
   /**
    * Visitors per class per quarter: how many each class received, and how many it converted.
@@ -740,14 +747,26 @@ export interface Repository {
   listQuarterSessions(classId: Uuid, quarterId: Uuid): Promise<ClassSession[]>;
   getClassSession(classSessionId: Uuid): Promise<ClassSession | null>;
   getSessionForDate(classId: Uuid, on: DateOnly): Promise<ClassSession | null>;
-  getRoster(classSessionId: Uuid): Promise<RosterRow[]>;
+  /**
+   * `classId` is the session's class, when the caller already holds it. The roster is read by class,
+   * so without it the session is fetched first only to learn which class that is.
+   */
+  getRoster(classSessionId: Uuid, classId?: Uuid): Promise<RosterRow[]>;
   getClassSummary(classSessionId: Uuid): Promise<ClassSummary>;
 
   saveRegisterEntry(input: SaveRegisterEntryInput): Promise<RegisterEntry>;
   saveSessionOffering(classSessionId: Uuid, amount: number | null): Promise<ClassSession>;
 
-  /** Visitors on this session's register, whether or not they have been marked yet. */
-  listSessionVisitors(classSessionId: Uuid): Promise<VisitorRosterRow[]>;
+  /**
+   * Visitors on this session's register, whether or not they have been marked yet.
+   *
+   * `session` is its class and date, when the caller already holds them; without it the session is
+   * fetched first to learn them.
+   */
+  listSessionVisitors(
+    classSessionId: Uuid,
+    session?: Pick<ClassSession, 'classId' | 'sessionDate'>,
+  ): Promise<VisitorRosterRow[]>;
   addVisitor(input: CreateVisitorInput): Promise<Visitor>;
   updateVisitor(visitorId: Uuid, input: UpdateVisitorInput): Promise<Visitor>;
   saveVisitorAttendance(input: SaveVisitorAttendanceInput): Promise<VisitorAttendance>;
@@ -817,6 +836,11 @@ export interface Repository {
   enrollStudent(studentId: Uuid, classId: Uuid): Promise<Enrollment>;
   endEnrollment(enrollmentId: Uuid, reason: EnrollmentEndReason): Promise<Enrollment>;
   getStudentTotals(studentId: Uuid, quarterId?: Uuid): Promise<StudentScoreTotals>;
+  /**
+   * Sundays attended — present or late — by many students in one query, keyed by student id. A
+   * student with none is missing from the map.
+   */
+  countAttendedSundays(studentIds: readonly Uuid[]): Promise<Map<Uuid, number>>;
 
   listWorkforce(
     schoolYearId: Uuid,
@@ -864,6 +888,14 @@ export interface Repository {
   /** Closes it. Attendance already recorded is untouched — this only changes what the room shows. */
   endPrepSession(prepSessionId: Uuid): Promise<PrepSession>;
   listPrepAttendance(prepSessionId: Uuid): Promise<PrepAttendance[]>;
+  /**
+   * The Thursday on a date, with its attendance and its passes, in one query. Null when the year has
+   * no session that day.
+   */
+  getPrepDay(
+    schoolYearId: Uuid,
+    on: DateOnly,
+  ): Promise<{ session: PrepSession; attendance: PrepAttendance[]; passes: PassRequest[] } | null>;
   markPrepAttendance(
     prepSessionId: Uuid,
     profileId: Uuid,
@@ -888,9 +920,15 @@ export interface Repository {
   approvePassRequest(requestId: Uuid, approvedBy: Uuid): Promise<PassRequest>;
   /** Declines a request, removing it so the worker may ask again after a conversation. */
   declinePassRequest(requestId: Uuid): Promise<void>;
-  /** Requests awaiting a decision for one Thursday, with each worker's remaining allowance. */
+  /**
+   * Requests awaiting a decision for one Thursday, with each worker's remaining allowance.
+   *
+   * `schoolYearId` is that Thursday's year, when the caller already holds it: the allowances are
+   * then read alongside the requests instead of after them.
+   */
   listPendingPassRequests(
     prepSessionId: Uuid,
+    schoolYearId?: Uuid,
   ): Promise<Array<{ request: PassRequest; profile: Profile; remaining: number }>>;
   /** Just the count, for the sidebar badge: the queue itself is only loaded on its own screen. */
   countPendingPassRequests(schoolYearId: Uuid, on: DateOnly): Promise<number>;
