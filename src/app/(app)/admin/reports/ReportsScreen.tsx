@@ -34,11 +34,56 @@ import type {
 } from '@/lib/data/repository';
 import type { Category, Quarter, SchoolYear, Uuid } from '@/lib/data/types';
 import { ABSENCE_CONCERN_THRESHOLD } from '@/lib/domain/absence';
+import { formatDateShort } from '@/lib/domain/calendar';
+import { TODAY } from '@/lib/domain/clock';
 import { formatNaira } from '@/lib/domain/register';
 import { MAX_SESSION_SCORE } from '@/lib/domain/scoring';
 import { downloadCsv, toCsv } from '@/lib/utils/csvExport';
 
-type Report = 'year' | 'rankings' | 'offering' | 'absences' | 'workforce' | 'visitors';
+type Report = 'year' | 'rankings' | 'absences' | 'visitors' | 'offering' | 'workforce';
+
+/**
+ * Each report in plain words: its name, and one sentence on what it shows. Most used first.
+ *
+ * The sentence sits above the filters, so whoever opens a report knows what they are looking at
+ * before reading a single number.
+ */
+const REPORTS: Record<Report, { label: string; about: string }> = {
+  year: {
+    label: 'Year overview',
+    about: 'How each quarter of the school year has gone, for the whole school.',
+  },
+  rankings: {
+    label: 'Top students',
+    about:
+      'Students ranked by their total score, for prizes. Choose a category or a class to rank within it.',
+  },
+  absences: {
+    label: 'Absent students',
+    about: `Students who have missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays, so someone can check on them.`,
+  },
+  visitors: {
+    label: 'Visitors',
+    about: 'Visitors each class has received, and how many have joined as students.',
+  },
+  offering: {
+    label: 'Offering',
+    about: 'The offering each class has recorded.',
+  },
+  workforce: {
+    label: 'Workforce',
+    about: 'How often each worker came to Thursday prep and to Sunday teaching.',
+  },
+};
+
+const REPORT_ORDER: readonly Report[] = [
+  'year',
+  'rankings',
+  'absences',
+  'visitors',
+  'offering',
+  'workforce',
+];
 
 interface LoadedState {
   yearId: Uuid;
@@ -53,6 +98,11 @@ interface LoadedState {
   visitors: VisitorByClassRow[];
 }
 
+/** A quarter whose first Sunday is still ahead: nothing in it can have been recorded. */
+function hasNotStarted(quarter: Quarter): boolean {
+  return quarter.startsOn > TODAY;
+}
+
 export function ReportsScreen() {
   const repository = useMemo(() => getRepository(), []);
   const { session } = useSession();
@@ -63,6 +113,10 @@ export function ReportsScreen() {
   const [yearId, setYearId] = useState(() => session?.schoolYearId ?? '');
   const [state, setState] = useState<LoadedState | null>(null);
   const [report, setReport] = useState<Report>('year');
+  /*
+   * Opens on the whole year rather than the current quarter. A quarter that has just begun has
+   * nothing in it for its first week, and an empty report on arrival reads as a broken one.
+   */
   const [quarterId, setQuarterId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [classId, setClassId] = useState('');
@@ -139,11 +193,6 @@ export function ReportsScreen() {
     void load();
   }, [load]);
 
-  // A quarter belongs to one year, so changing year cannot keep the old quarter selected.
-  useEffect(() => {
-    setQuarterId('');
-  }, [yearId]);
-
   if (loadError !== null) {
     return (
       <Card>
@@ -160,24 +209,44 @@ export function ReportsScreen() {
   if (state === null) {
     return (
       <div className="space-y-3">
-        <Skeleton className="h-32 w-full" />
+        <Skeleton className="h-28 w-full" />
         <Skeleton className="h-72 w-full" />
       </div>
     );
   }
-
-  const visibleClasses =
-    categoryId === ''
-      ? state.classes
-      : state.classes.filter((entry) => entry.class.categoryId === categoryId);
-
-  const offeringTotal = state.offering.reduce((sum, row) => sum + row.total, 0);
 
   // The shell's year until the list of years arrives, which is the one the screen opens on.
   const shellYear = session?.year ?? null;
   const yearLabel =
     years.find((entry) => entry.id === state.yearId)?.label ??
     (shellYear !== null && shellYear.id === state.yearId ? shellYear.label : '');
+  // Only this year's classes have open enrolments to count; a past year's have all ended.
+  const isActiveYear = state.yearId === session?.schoolYearId;
+
+  const visibleClasses =
+    categoryId === ''
+      ? state.classes
+      : state.classes.filter((entry) => entry.class.categoryId === categoryId);
+  const chosenClass = state.classes.find((entry) => entry.class.id === classId) ?? null;
+  const chosenCategory = state.categories.find((entry) => entry.id === categoryId) ?? null;
+  const chosenQuarter = state.quarters.find((entry) => entry.id === quarterId) ?? null;
+
+  /** What the figures cover, in words: "Quarter 1, 2026/2027" or "2026/2027, whole year". */
+  const period =
+    chosenQuarter === null ? `${yearLabel}, whole year` : `${chosenQuarter.label}, ${yearLabel}`;
+  /** Said in an empty report, after "nothing recorded". */
+  const inPeriod = chosenQuarter === null ? 'this year' : `in ${chosenQuarter.label}`;
+
+  const offeringRows = state.offering.filter((row) => row.total > 0);
+  const offeringTotal = offeringRows.reduce((sum, row) => sum + row.total, 0);
+
+  function chooseYear(next: Uuid): void {
+    // A quarter and a class each belong to one year, so neither can stay chosen across a change.
+    setYearId(next);
+    setQuarterId('');
+    setCategoryId('');
+    setClassId('');
+  }
 
   function exportRankings(rankings: readonly ScoreRanking[]): void {
     downloadCsv(
@@ -193,7 +262,7 @@ export function ReportsScreen() {
           row.averageScore.toFixed(1),
         ]),
       ),
-      'sbs-score-rankings.csv',
+      'sbs-top-students.csv',
     );
   }
 
@@ -234,7 +303,7 @@ export function ReportsScreen() {
           String(row.studentsFrequentlyAbsent),
         ]),
       ),
-      `sbs-${yearLabel === '' ? 'year' : yearLabel.replace('/', '-')}-by-quarter.csv`,
+      `sbs-${yearLabel === '' ? 'year' : yearLabel.replace('/', '-')}-overview.csv`,
     );
   }
 
@@ -250,7 +319,7 @@ export function ReportsScreen() {
           String(row.sundaysHeld),
         ]),
       ),
-      'sbs-frequent-absence.csv',
+      'sbs-absent-students.csv',
     );
   }
 
@@ -291,369 +360,174 @@ export function ReportsScreen() {
           row.total.toFixed(2),
         ]),
       ),
-      'sbs-offering-summary.csv',
+      'sbs-offering.csv',
     );
   }
 
   return (
     <div className="space-y-3">
-      <Card className="p-4">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="School year">
-            <Select value={yearId} onChange={(event) => setYearId(event.target.value)}>
-              {years.map((year) => (
-                <option key={year.id} value={year.id}>
-                  {year.label}
-                  {year.status === 'active' ? ' · active' : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Quarter">
-            <Select value={quarterId} onChange={(event) => setQuarterId(event.target.value)}>
-              <option value="">Whole year</option>
-              {state.quarters.map((quarter) => (
-                <option key={quarter.id} value={quarter.id}>
-                  {quarter.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Category">
-            <Select
-              value={categoryId}
-              onChange={(event) => {
-                setCategoryId(event.target.value);
-                setClassId('');
-              }}
-            >
-              <option value="">All categories</option>
-              {state.categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Class">
-            <Select value={classId} onChange={(event) => setClassId(event.target.value)}>
-              <option value="">All classes</option>
-              {visibleClasses.map((entry) => (
-                <option key={entry.class.id} value={entry.class.id}>
-                  {entry.class.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-      </Card>
-
       <Card className="px-2">
         <Tabs
-          label="Select report"
-          items={[
-            { value: 'year', label: 'By quarter', count: state.byQuarter.length },
-            { value: 'rankings', label: 'Score rankings', count: state.rankings.length },
-            { value: 'visitors', label: 'Visitors by class', count: state.visitors.length },
-            { value: 'absences', label: 'Frequent absence', count: state.absences.length },
-            { value: 'workforce', label: 'Workforce', count: state.workforce.length },
-            { value: 'offering', label: 'Offering', count: state.offering.length },
-          ]}
+          label="Choose a report"
+          items={REPORT_ORDER.map((value) => ({ value, label: REPORTS[value].label }))}
           value={report}
           onChange={setReport}
         />
       </Card>
 
+      {/* What this report is, then only the filters it actually uses. */}
+      <Card className="p-4">
+        <p className="text-sm text-slate-600">{REPORTS[report].about}</p>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="School year">
+            <Select value={yearId} onChange={(event) => chooseYear(event.target.value)}>
+              {years.length === 0 && yearLabel !== '' ? (
+                <option value={state.yearId}>{yearLabel}</option>
+              ) : null}
+              {years.map((year) => (
+                <option key={year.id} value={year.id}>
+                  {year.label}
+                  {year.status === 'active' ? ' (current)' : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
+
+          {report === 'year' ? null : (
+            <Field label="Period">
+              <Select value={quarterId} onChange={(event) => setQuarterId(event.target.value)}>
+                <option value="">Whole year</option>
+                {/* A quarter that has not begun can hold nothing, so it cannot be chosen. */}
+                {state.quarters.map((quarter) => (
+                  <option key={quarter.id} value={quarter.id} disabled={hasNotStarted(quarter)}>
+                    {quarter.label}
+                    {hasNotStarted(quarter)
+                      ? ` · starts ${formatDateShort(quarter.startsOn)}`
+                      : quarter.endsOn >= TODAY
+                        ? ' (now)'
+                        : ''}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
+
+          {report === 'rankings' ? (
+            <>
+              <Field label="Category">
+                <Select
+                  value={categoryId}
+                  onChange={(event) => {
+                    setCategoryId(event.target.value);
+                    setClassId('');
+                  }}
+                >
+                  <option value="">All categories</option>
+                  {state.categories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Class">
+                <Select value={classId} onChange={(event) => setClassId(event.target.value)}>
+                  <option value="">All classes</option>
+                  {visibleClasses.map((entry) => (
+                    <option key={entry.class.id} value={entry.class.id}>
+                      {entry.class.name}
+                      {isActiveYear && entry.enrolledCount === 0 ? ' (no students)' : ''}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </>
+          ) : null}
+        </div>
+      </Card>
+
       {report === 'year' ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title={`${yearLabel} by quarter`}
-            subtitle="Visitors, enrolment and attendance · the whole year at a glance"
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportByQuarter(state.byQuarter)}
-                disabled={state.byQuarter.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
+        <ReportCard
+          title="Year overview"
+          subtitle={yearLabel}
+          onDownload={() => exportByQuarter(state.byQuarter)}
+          canDownload={state.byQuarter.length > 0}
+          footnote={`“Absent often” counts students who missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays in that quarter.`}
+        >
           {state.byQuarter.length === 0 ? (
             <EmptyState
               icon={<FileBarChart className="h-5 w-5" />}
               title="No quarters yet"
-              description="This year has no quarters set up."
+              description="This school year has no quarters set up."
             />
           ) : (
             <Table caption="Each quarter of the year">
               <TableHead>
                 <TableRow>
                   <TableHeaderCell isPinned>Quarter</TableHeaderCell>
-                  <TableHeaderCell>Sundays</TableHeaderCell>
+                  <TableHeaderCell>Sundays held</TableHeaderCell>
                   <TableHeaderCell>Students</TableHeaderCell>
                   <TableHeaderCell>Visitors</TableHeaderCell>
-                  <TableHeaderCell>Enrolled</TableHeaderCell>
-                  <TableHeaderCell className="text-right">
-                    Missed {ABSENCE_CONCERN_THRESHOLD}+
-                  </TableHeaderCell>
+                  <TableHeaderCell>Visitors who joined</TableHeaderCell>
+                  <TableHeaderCell className="text-right">Absent often</TableHeaderCell>
                 </TableRow>
               </TableHead>
               <TableBody>
                 {state.byQuarter.map((row) => (
                   <TableRow key={row.quarter.id}>
-                    <TableCell isPinned className="font-medium">
+                    <TableCell isPinned className="whitespace-nowrap font-medium">
                       {row.quarter.label}
                     </TableCell>
-                    <TableCell>{row.sundaysHeld}</TableCell>
-                    <TableCell>{row.studentsEnrolled}</TableCell>
-                    <TableCell>{row.visitorsPresent}</TableCell>
-                    <TableCell>
-                      {row.visitorsEnrolled === 0 ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        row.visitorsEnrolled
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {row.studentsFrequentlyAbsent === 0 ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        <Badge tone="warning">{row.studentsFrequentlyAbsent}</Badge>
-                      )}
-                    </TableCell>
+                    {/* A row of zeros reads as a quarter nobody came to. Say what it is instead. */}
+                    {hasNotStarted(row.quarter) ? (
+                      <TableCell colSpan={5} className="text-slate-400">
+                        Not started yet · begins {formatDateShort(row.quarter.startsOn)}
+                      </TableCell>
+                    ) : (
+                      <>
+                        <TableCell>{row.sundaysHeld}</TableCell>
+                        <TableCell>{row.studentsEnrolled}</TableCell>
+                        <TableCell>{row.visitorsPresent}</TableCell>
+                        <TableCell>
+                          <Count value={row.visitorsEnrolled} tone="success" />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Count value={row.studentsFrequentlyAbsent} tone="warning" />
+                        </TableCell>
+                      </>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           )}
-        </Card>
-      ) : null}
-
-      {report === 'visitors' ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Visitors by class"
-            subtitle={
-              quarterId === ''
-                ? 'Every quarter · guests received and how many stayed'
-                : 'Guests received and how many stayed'
-            }
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportVisitors(state.visitors)}
-                disabled={state.visitors.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
-          {state.visitors.length === 0 ? (
-            <EmptyState
-              icon={<UserPlus className="h-5 w-5" />}
-              title="No visitors recorded"
-              description={
-                quarterId === ''
-                  ? 'No class has recorded a visitor this year yet.'
-                  : 'No class recorded a visitor in that quarter.'
-              }
-            />
-          ) : (
-            <Table caption="Visitors received and enrolled, by class and quarter">
-              <TableHead>
-                <TableRow>
-                  <TableHeaderCell isPinned>Class</TableHeaderCell>
-                  <TableHeaderCell>Quarter</TableHeaderCell>
-                  <TableHeaderCell>Received</TableHeaderCell>
-                  <TableHeaderCell>Enrolled</TableHeaderCell>
-                  <TableHeaderCell className="text-right">To follow up</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {state.visitors.map((row) => (
-                  <TableRow key={`${row.classId}-${row.quarterId}`}>
-                    <TableCell isPinned className="font-medium">
-                      {row.className}
-                      <span className="ml-1.5 text-xs font-normal text-slate-400">
-                        {row.categoryName}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-slate-500">{row.quarterLabel}</TableCell>
-                    <TableCell>{row.received}</TableCell>
-                    <TableCell>
-                      {row.enrolled === 0 ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        <Badge tone="success">{row.enrolled}</Badge>
-                      )}
-                    </TableCell>
-                    {/* Guests who have come often enough to be asked and have not been. This is the
-                        column that turns the report into an action rather than a tally. */}
-                    <TableCell className="text-right">
-                      {row.awaitingConversion === 0 ? (
-                        <span className="text-slate-400">—</span>
-                      ) : (
-                        <Badge tone="warning">{row.awaitingConversion}</Badge>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
-      ) : null}
-
-      {report === 'absences' ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Frequent absence"
-            subtitle={`Students who missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays · unmarked registers are not counted against them`}
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportAbsences(state.absences)}
-                disabled={state.absences.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
-          {state.absences.length === 0 ? (
-            <EmptyState
-              icon={<UserX className="h-5 w-5" />}
-              title="Nobody to follow up"
-              description={`No student has missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays in this period.`}
-            />
-          ) : (
-            <Table caption="Students with frequent absences">
-              <TableHead>
-                <TableRow>
-                  <TableHeaderCell isPinned>Student</TableHeaderCell>
-                  <TableHeaderCell>Class</TableHeaderCell>
-                  <TableHeaderCell className="text-right">Missed</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {state.absences.map((row) => (
-                  <TableRow key={row.student.id}>
-                    <TableCell isPinned>
-                      <Link
-                        href={`/admin/students/${row.student.id}` as `/admin/students/${string}`}
-                        className="font-medium text-primary hover:underline"
-                      >
-                        {row.student.fullName}
-                      </Link>
-                    </TableCell>
-                    <TableCell className="text-slate-500">{row.className}</TableCell>
-                    <TableCell className="text-right font-semibold">
-                      {row.absences}
-                      {row.sundaysHeld === 0 ? null : (
-                        <span className="text-xs font-normal text-slate-400">
-                          {' '}
-                          of {row.sundaysHeld}
-                        </span>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
-      ) : null}
-
-      {report === 'workforce' ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Workforce attendance"
-            subtitle="Thursday prep and Sunday teaching"
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportWorkforce(state.workforce)}
-                disabled={state.workforce.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
-          {state.workforce.length === 0 ? (
-            <EmptyState
-              icon={<Users className="h-5 w-5" />}
-              title="No workforce yet"
-              description="Add workforce members to see their attendance."
-            />
-          ) : (
-            <Table caption="Workforce attendance across prep and Sunday">
-              <TableHead>
-                <TableRow>
-                  <TableHeaderCell isPinned>Person</TableHeaderCell>
-                  <TableHeaderCell>Class</TableHeaderCell>
-                  <TableHeaderCell>Prep</TableHeaderCell>
-                  <TableHeaderCell className="text-right">Sunday</TableHeaderCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {state.workforce.map((row) => (
-                  <TableRow key={row.profile.id}>
-                    <TableCell isPinned>
-                      <span className="flex items-center gap-1.5 font-medium">
-                        {row.profile.fullName}
-                        {row.isAlwaysRemote ? (
-                          <Mic aria-label="Always remote" className="h-3.5 w-3.5 text-primary" />
-                        ) : null}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-slate-500">
-                      {row.className ?? <span className="text-slate-400">No class</span>}
-                    </TableCell>
-                    <TableCell>
-                      <Ratio attended={row.prepAttended} held={row.prepHeld} />
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Ratio attended={row.sundaysAttended} held={row.sundaysHeld} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </Card>
+        </ReportCard>
       ) : null}
 
       {report === 'rankings' ? (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Score rankings"
-            subtitle="For prize decisions · ties share a rank"
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportRankings(state.rankings)}
-                disabled={state.rankings.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
+        <ReportCard
+          title="Top students"
+          subtitle={`${chosenClass?.class.name ?? chosenCategory?.name ?? 'All classes'} · ${period}`}
+          onDownload={() => exportRankings(state.rankings)}
+          canDownload={state.rankings.length > 0}
+          footnote={`Total adds up every Sunday's marks. Average is per Sunday, out of ${MAX_SESSION_SCORE}. Students on the same total share a place.`}
+        >
           {state.rankings.length === 0 ? (
             <EmptyState
               icon={<Trophy className="h-5 w-5" />}
-              title="Nothing to rank yet"
-              description="Rankings appear once registers have been recorded."
+              title="Nobody to rank"
+              description={
+                chosenClass !== null && isActiveYear && chosenClass.enrolledCount === 0
+                  ? `${chosenClass.class.name} has no students yet. Choose another class.`
+                  : `No students in this selection have marks ${inPeriod} yet.`
+              }
             />
           ) : (
-            <Table caption="Student score rankings">
+            <Table caption="Students ranked by total score">
               <TableHead>
                 <TableRow>
-                  <TableHeaderCell>Rank</TableHeaderCell>
+                  <TableHeaderCell>Place</TableHeaderCell>
                   <TableHeaderCell isPinned>Student</TableHeaderCell>
                   <TableHeaderCell>Class</TableHeaderCell>
                   <TableHeaderCell>Sundays</TableHeaderCell>
@@ -678,36 +552,136 @@ export function ReportsScreen() {
                     <TableCell className="text-right font-semibold text-primary">
                       {row.totalScore}
                     </TableCell>
-                    <TableCell className="text-right text-slate-600">
-                      {row.averageScore.toFixed(1)}/{MAX_SESSION_SCORE}
+                    <TableCell className="whitespace-nowrap text-right text-slate-600">
+                      {row.averageScore.toFixed(1)}
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           )}
-        </Card>
-      ) : (
-        <Card className="overflow-hidden">
-          <CardHeader
-            title="Offering by class"
-            subtitle={`${formatNaira(offeringTotal)} in total`}
-            action={
-              <Button
-                variant="outline"
-                onClick={() => exportOffering(state.offering)}
-                disabled={state.offering.length === 0}
-              >
-                <Download aria-hidden className="h-4 w-4" />
-                Export
-              </Button>
-            }
-          />
-          {state.offering.length === 0 ? (
+        </ReportCard>
+      ) : null}
+
+      {report === 'absences' ? (
+        <ReportCard
+          title="Absent students"
+          subtitle={period}
+          onDownload={() => exportAbsences(state.absences)}
+          canDownload={state.absences.length > 0}
+          footnote="“8 of 13” means missed 8 of the 13 Sundays held. A Sunday nobody marked is not counted against a student."
+        >
+          {state.absences.length === 0 ? (
+            <EmptyState
+              icon={<UserX className="h-5 w-5" />}
+              title="Nobody to check on"
+              description={`No student has missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays ${inPeriod}.`}
+            />
+          ) : (
+            <Table caption="Students who have missed many Sundays">
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell isPinned>Student</TableHeaderCell>
+                  <TableHeaderCell>Class</TableHeaderCell>
+                  <TableHeaderCell className="text-right">Sundays missed</TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {state.absences.map((row) => (
+                  <TableRow key={row.student.id}>
+                    <TableCell isPinned>
+                      <Link
+                        href={`/admin/students/${row.student.id}` as `/admin/students/${string}`}
+                        className="font-medium text-primary hover:underline"
+                      >
+                        {row.student.fullName}
+                      </Link>
+                    </TableCell>
+                    <TableCell className="text-slate-500">{row.className}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right font-semibold">
+                      {row.absences}
+                      {row.sundaysHeld === 0 ? null : (
+                        <span className="text-xs font-normal text-slate-400">
+                          {' '}
+                          of {row.sundaysHeld}
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ReportCard>
+      ) : null}
+
+      {report === 'visitors' ? (
+        <ReportCard
+          title="Visitors"
+          subtitle={period}
+          onDownload={() => exportVisitors(state.visitors)}
+          canDownload={state.visitors.length > 0}
+          footnote="“Ready to enrol” counts visitors who have come 3 or more times and have not joined yet — worth inviting."
+        >
+          {state.visitors.length === 0 ? (
+            <EmptyState
+              icon={<UserPlus className="h-5 w-5" />}
+              title="No visitors"
+              description={`No class has recorded a visitor ${inPeriod}.`}
+            />
+          ) : (
+            <Table caption="Visitors received and joined, by class">
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell isPinned>Class</TableHeaderCell>
+                  {chosenQuarter === null ? <TableHeaderCell>Quarter</TableHeaderCell> : null}
+                  <TableHeaderCell>Visitors</TableHeaderCell>
+                  <TableHeaderCell>Joined</TableHeaderCell>
+                  <TableHeaderCell className="text-right">Ready to enrol</TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {state.visitors.map((row) => (
+                  <TableRow key={`${row.classId}-${row.quarterId}`}>
+                    <TableCell isPinned className="whitespace-nowrap font-medium">
+                      {row.className}
+                      <span className="ml-1.5 text-xs font-normal text-slate-400">
+                        {row.categoryName}
+                      </span>
+                    </TableCell>
+                    {chosenQuarter === null ? (
+                      <TableCell className="whitespace-nowrap text-slate-500">
+                        {row.quarterLabel}
+                      </TableCell>
+                    ) : null}
+                    <TableCell>{row.received}</TableCell>
+                    <TableCell>
+                      <Count value={row.enrolled} tone="success" />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Count value={row.awaitingConversion} tone="warning" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ReportCard>
+      ) : null}
+
+      {report === 'offering' ? (
+        <ReportCard
+          title={`Offering · ${formatNaira(offeringTotal)}`}
+          subtitle={period}
+          onDownload={() => exportOffering(offeringRows)}
+          canDownload={offeringRows.length > 0}
+          footnote="Classes with no offering recorded are not listed."
+        >
+          {offeringRows.length === 0 ? (
             <EmptyState
               icon={<Coins className="h-5 w-5" />}
-              title="No offering recorded"
-              description="Totals appear once classes record their Sunday offering."
+              title="No offering yet"
+              description={`No class has recorded an offering ${inPeriod}.`}
             />
           ) : (
             <Table caption="Offering by class">
@@ -720,7 +694,7 @@ export function ReportsScreen() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {state.offering.map((row) => (
+                {offeringRows.map((row) => (
                   <TableRow key={row.className}>
                     <TableCell isPinned className="whitespace-nowrap font-medium text-slate-900">
                       {row.className}
@@ -735,18 +709,109 @@ export function ReportsScreen() {
               </TableBody>
             </Table>
           )}
-        </Card>
-      )}
+        </ReportCard>
+      ) : null}
 
-      <Card className="p-4">
-        <Badge tone="warning">Not yet scoped</Badge>
-        <p className="mt-2 text-sm text-slate-600">
-          The year-end workforce review is still to be defined. Thursday and Sunday attendance is
-          being collected for it, and the report will be built once its format is agreed.
-        </p>
-      </Card>
+      {report === 'workforce' ? (
+        <ReportCard
+          title="Workforce"
+          subtitle={period}
+          onDownload={() => exportWorkforce(state.workforce)}
+          canDownload={state.workforce.length > 0}
+          footnote="“6/8” means came 6 of the 8 times. Amber means under half. The microphone marks someone who attends prep online every week."
+        >
+          {state.workforce.length === 0 ? (
+            <EmptyState
+              icon={<Users className="h-5 w-5" />}
+              title="No workforce yet"
+              description="Add workforce members to see their attendance."
+            />
+          ) : (
+            <Table caption="Workforce attendance at Thursday prep and on Sunday">
+              <TableHead>
+                <TableRow>
+                  <TableHeaderCell isPinned>Name</TableHeaderCell>
+                  <TableHeaderCell>Class</TableHeaderCell>
+                  <TableHeaderCell>Thursday prep</TableHeaderCell>
+                  <TableHeaderCell className="text-right">Sunday</TableHeaderCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {state.workforce.map((row) => (
+                  <TableRow key={row.profile.id}>
+                    <TableCell isPinned>
+                      <span className="flex items-center gap-1.5 whitespace-nowrap font-medium">
+                        {row.profile.fullName}
+                        {row.isAlwaysRemote ? (
+                          <Mic
+                            aria-label="Attends prep online every week"
+                            className="h-3.5 w-3.5 text-primary"
+                          />
+                        ) : null}
+                      </span>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-slate-500">
+                      {row.className ?? <span className="text-slate-400">No class</span>}
+                    </TableCell>
+                    <TableCell>
+                      <Ratio attended={row.prepAttended} held={row.prepHeld} />
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Ratio attended={row.sundaysAttended} held={row.sundaysHeld} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ReportCard>
+      ) : null}
     </div>
   );
+}
+
+/**
+ * One report: its title, what period it covers, a download, the table, and a line under it saying
+ * how to read anything that is not obvious. The same frame for all six, so moving between them only
+ * changes the numbers.
+ */
+function ReportCard({
+  title,
+  subtitle,
+  onDownload,
+  canDownload,
+  footnote,
+  children,
+}: {
+  title: string;
+  subtitle: string;
+  onDownload: () => void;
+  canDownload: boolean;
+  footnote: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card className="overflow-hidden">
+      <CardHeader
+        title={title}
+        subtitle={subtitle}
+        action={
+          <Button variant="outline" size="sm" onClick={onDownload} disabled={!canDownload}>
+            <Download aria-hidden className="h-4 w-4" />
+            Download
+          </Button>
+        }
+      />
+      {children}
+      <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">{footnote}</p>
+    </Card>
+  );
+}
+
+/** A count that only matters when it is not zero: a dash for none, a coloured badge otherwise. */
+function Count({ value, tone }: { value: number; tone: 'success' | 'warning' }) {
+  if (value === 0) return <span className="text-slate-400">—</span>;
+  return <Badge tone={tone}>{value}</Badge>;
 }
 
 /**
