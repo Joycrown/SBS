@@ -164,6 +164,11 @@ export function LiveAttendanceScreen() {
 
   const rows = counts !== null && counts.date === sundayDate ? counts.rows : null;
 
+  // Once the registers close at 10:15 the number is the day's count, not a running one. Asked of
+  // the real Sunday, not the deployment: open marking on staging must not keep a finished Sunday
+  // saying "so far" forever.
+  const isMarking = sunday !== null && sessionAccess(sunday.date, now, false) === 'editable';
+
   let body: React.ReactNode;
   if (rows === null && loadError !== null) {
     body = (
@@ -198,11 +203,6 @@ export function LiveAttendanceScreen() {
   } else if (rows === null || sunday === null) {
     body = <Spinner label="Counting" />;
   } else {
-    // Once the registers close at 10:15 the number is the day's count, not a running one. Asked of
-    // the real Sunday, not the deployment: open marking on staging must not keep a finished
-    // Sunday saying "so far" forever.
-    const isMarking = sessionAccess(sunday.date, now, false) === 'editable';
-
     body = isSummary ? (
       <Summary
         rows={rows}
@@ -226,7 +226,7 @@ export function LiveAttendanceScreen() {
         </Button>
 
         <div className="flex min-w-0 flex-col items-center gap-1">
-          <LiveBadge isLive={isLive} />
+          <LiveBadge isLive={isLive} isFinal={sunday !== null && !isMarking} />
           {sunday === null ? null : (
             <p className="hidden truncate text-xs text-slate-500 sm:block">
               Sunday {formatDate(sunday.date)}
@@ -378,7 +378,20 @@ function SummaryRow({
   );
 }
 
-function LiveBadge({ isLive }: { isLive: boolean }) {
+/**
+ * A connected socket says nothing about whether anyone is marking. Once the registers close the
+ * number is that Sunday's final count, and a pulsing "Live" over it midweek reads as if Sunday school
+ * were still going on.
+ */
+function LiveBadge({ isLive, isFinal }: { isLive: boolean; isFinal: boolean }) {
+  if (isFinal) {
+    return (
+      <Badge tone="neutral" className="shrink-0">
+        Final count
+      </Badge>
+    );
+  }
+
   return (
     <Badge tone={isLive ? 'success' : 'neutral'} className="shrink-0 gap-1.5">
       <span aria-hidden className="relative flex h-2 w-2">
