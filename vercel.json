@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/cron/prep-links",
-      "schedule": "0 8 * * 3"
+      "schedule": "0 15 * * 4"
     },
     {
       "path": "/api/cron/visitor-letters",

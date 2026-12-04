@@ -81,7 +81,12 @@ export function Sidebar({
       <aside
         aria-label="Main navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-100 bg-white transition-transform',
+          /*
+           * The height of the screen as it is showing, not top-to-bottom of the viewport. On a phone
+           * the two differ while the browser's address bar is on screen, and the drawer drawn to the
+           * taller one ran under the bar: its list scrolled on past the last item into empty space.
+           */
+          'fixed left-0 top-0 z-40 flex h-dvh w-64 flex-col border-r border-slate-100 bg-white transition-transform',
           // Its own flex child at md+, so the nav list scrolls independently of the main pane.
           'md:relative md:h-full md:shrink-0 md:translate-x-0',
           isOpen ? 'translate-x-0' : '-translate-x-full',
@@ -121,7 +126,8 @@ export function Sidebar({
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 pb-4">
+        {/* Contained, so reaching the end of the list stops there rather than moving the page. */}
+        <nav className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-3 pb-4">
           {groups.map((group) => (
             <div key={group.section}>
               {groups.length > 1 ? <p className="label-micro px-3 pb-1.5">{group.label}</p> : null}

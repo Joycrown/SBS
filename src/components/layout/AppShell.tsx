@@ -186,11 +186,12 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
 
   if (isBare) {
     return (
-      // Scrolls its own pane like the full shell does, so pull-to-refresh works here too.
+      // Scrolls its own pane like the full shell does, so pull-to-refresh works here too. Never
+      // sideways, for the reason the full shell's pane is not.
       <div
         ref={setScroller}
         data-viewport-locked
-        className="flex h-dvh flex-col overflow-y-auto overscroll-y-contain"
+        className="flex h-dvh flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain"
       >
         <PullIndicator {...pull} />
         <OfflineBanner />
@@ -213,9 +214,14 @@ export function AppShell({ title, subtitle, actions, isBare = false, children }:
         badges={{ '/admin/passes': pendingPasses }}
       />
 
+      {/*
+       * Scrolls down, never sideways. A pane that scrolls one way scrolls the other too unless told
+       * not to, so anything a little wider than a phone let the whole page be dragged left into
+       * blank space. Wide tables and tab strips keep their own sideways scroll, inside themselves.
+       */}
       <div
         ref={setScroller}
-        className="flex min-w-0 flex-1 flex-col overflow-y-auto overscroll-y-contain"
+        className="flex min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain"
       >
         <PullIndicator {...pull} />
         <OfflineBanner />

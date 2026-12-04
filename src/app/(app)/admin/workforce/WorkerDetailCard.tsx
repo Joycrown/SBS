@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Gift, Mail, Send } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, Checkbox, Modal, Skeleton, useToast } from '@/components/ui';
 import { getRepository } from '@/lib/data/provider';
-import type { AppRole, PrepSession } from '@/lib/data/types';
+import type { AppRole, AttendanceStatus, PrepSession } from '@/lib/data/types';
 import type { WorkerDetail } from '@/lib/data/repository';
 import { AssignClassControl } from './AssignClassControl';
 import { TODAY } from '@/lib/domain/clock';
@@ -60,7 +60,8 @@ export function WorkerDetailCard({
   const [detail, setDetail] = useState<WorkerDetail | null>(null);
   const [grant, setGrant] = useState<GrantState | null>(null);
   const [isSaving, setSaving] = useState(false);
-  const [isMarking, setMarking] = useState(false);
+  // Which mark is being saved, so only that button spins; the other is just disabled meanwhile.
+  const [markingStatus, setMarkingStatus] = useState<AttendanceStatus | null>(null);
   const [isConfirming, setConfirming] = useState(false);
   const [isGranting, setGranting] = useState(false);
   const [roles, setRoles] = useState<AppRole[]>([]);
@@ -340,9 +341,10 @@ export function WorkerDetailCard({
                   key={status}
                   variant={day.status.get(profileId) === status ? 'primary' : 'outline'}
                   size="sm"
-                  isLoading={isMarking}
+                  isLoading={markingStatus === status}
+                  disabled={markingStatus !== null}
                   onClick={() => {
-                    setMarking(true);
+                    setMarkingStatus(status);
                     void attendance
                       .mark(profileId, status)
                       .then(() => {
@@ -353,7 +355,7 @@ export function WorkerDetailCard({
                       .catch((error: unknown) =>
                         notify('error', saveFailureMessage(error, 'save that mark')),
                       )
-                      .finally(() => setMarking(false));
+                      .finally(() => setMarkingStatus(null));
                   }}
                 >
                   {ATTENDANCE_LABEL[status]}
