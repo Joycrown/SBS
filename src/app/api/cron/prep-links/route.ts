@@ -10,10 +10,16 @@ import { sendEmails } from '@/lib/email/send';
 import { prepLinkEmail, type PrepLinkReason } from '@/lib/email/transactional';
 
 /**
- * Wednesday: sends the join link for tomorrow's preparatory class.
+ * Thursday afternoon: sends the join link for that evening's preparatory class.
  *
- * Scheduled for 08:00 on Wednesday. The schedule lives in `vercel.json`, which cannot hold a
- * comment; on Netlify it was declared beside the code, so this note replaces that.
+ * Scheduled for 15:00 UTC — 16:00 in Lagos — on Thursday. The schedule lives in `vercel.json`,
+ * which cannot hold a comment; on Netlify it was declared beside the code, so this note replaces
+ * that.
+ *
+ * After 15:00 Lagos on purpose. That is when requests and grants close (`GRANT_CUTOFF_HOUR_LAGOS`),
+ * so by now the list of who is attending online is final: everyone approved that day gets the link
+ * too, which a Wednesday-morning send missed. And it arrives hours rather than a day before the
+ * class, near the top of the inbox when it is needed.
  *
  * DECISIONS.md sends it only to those who may attend online — always-remote workers, anyone who
  * consumed a pass, and everyone when the session is combined. The email is a convenience; the
@@ -65,6 +71,7 @@ export async function GET(request: Request): Promise<Response> {
         fullName: person.fullName,
         surname: person.surname,
         sessionDate,
+        sessionOn: session.session_date,
         reason: person.reason,
         allowance: year.freeThursdayAllowance,
       }),

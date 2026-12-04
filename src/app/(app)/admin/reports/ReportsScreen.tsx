@@ -234,7 +234,7 @@ export function ReportsScreen() {
           String(row.studentsFrequentlyAbsent),
         ]),
       ),
-      `sbs-${state?.year.label.replace('/', '-') ?? 'year'}-by-quarter.csv`,
+      `sbs-${yearLabel === '' ? 'year' : yearLabel.replace('/', '-')}-by-quarter.csv`,
     );
   }
 

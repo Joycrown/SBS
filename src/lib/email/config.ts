@@ -122,4 +122,12 @@ export function prepJoinUrl(): string {
   return `${linkBase()}/me/prep/room`;
 }
 
+/**
+ * A Thursday's class as an `.ics` file, for a phone or mail app that does not use Google Calendar.
+ * Nothing secret in it either — a date, a time and the room's address — so it needs no sign-in.
+ */
+export function prepCalendarUrl(on: string): string {
+  return `${linkBase()}/api/prep/calendar?date=${encodeURIComponent(on)}`;
+}
+
 // No passwordResetUrl: Supabase Auth mints the recovery link, so we never build one.
