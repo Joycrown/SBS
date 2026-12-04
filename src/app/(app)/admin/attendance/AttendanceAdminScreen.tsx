@@ -40,7 +40,12 @@ export function AttendanceAdminScreen() {
 
   const [rows, setRows] = useState<WorkforceRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [busyId, setBusyId] = useState<Uuid | null>(null);
+  /*
+   * The mark being saved: whose, and which one. Holding only the worker made Present and Absent both
+   * spin when one was pressed, which reads as both being saved. The one pressed spins; its partner is
+   * only disabled, so a second mark cannot race the first.
+   */
+  const [saving, setSaving] = useState<{ profileId: Uuid; status: AttendanceStatus } | null>(null);
   const [isBulkSaving, setBulkSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -73,14 +78,14 @@ export function AttendanceAdminScreen() {
 
   const mark = useCallback(
     async (profileId: Uuid, status: AttendanceStatus) => {
-      setBusyId(profileId);
+      setSaving({ profileId, status });
       try {
         await attendance.mark(profileId, status);
         await attendance.reload();
       } catch (error) {
         notify('error', saveFailureMessage(error, 'save that mark'));
       } finally {
-        setBusyId(null);
+        setSaving(null);
       }
     },
     [attendance, notify],
@@ -239,7 +244,10 @@ export function AttendanceAdminScreen() {
                           key={value}
                           size="sm"
                           variant={status === value ? 'primary' : 'outline'}
-                          isLoading={busyId === row.profile.id}
+                          isLoading={
+                            saving?.profileId === row.profile.id && saving.status === value
+                          }
+                          disabled={saving?.profileId === row.profile.id}
                           onClick={() => void mark(row.profile.id, value)}
                         >
                           {ATTENDANCE_LABEL[value]}

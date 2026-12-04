@@ -181,7 +181,10 @@ export function letterText(options: {
 }): string {
   // Body copy may carry light emphasis for the HTML half; tags must never reach a plain reader, and
   // neither must the escaping that kept a typed name or reason from being read as markup.
-  const plain = (value: string): string => unescapeHtml(stripTags(value));
+  // A link keeps its address, written after its label: stripping the tag alone would leave a plain
+  // reader the words "Google Calendar" and nowhere to go.
+  const plain = (value: string): string =>
+    unescapeHtml(stripTags(value.replace(/<a\s[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/g, '$2 ($1)')));
   const lines: string[] = options.paragraphs.map(plain);
 
   if (options.action !== undefined) {

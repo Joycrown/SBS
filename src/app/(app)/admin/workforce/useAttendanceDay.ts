@@ -1,15 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import type { AttendanceStatus, PrepSession, Uuid } from '@/lib/data/types';
 import { TODAY } from '@/lib/domain/clock';
 import {
   markableToday,
   prepMarkable,
+  prepMarkingOpen,
   PREP_MARK_BLOCK_MESSAGE,
+  PREP_MARKING_CLOSED_MESSAGE,
   type MarkableKind,
 } from '@/lib/domain/attendanceWindow';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 
 /**
  * Everything about the day being marked, loaded once for the whole Workforce screen.
@@ -38,6 +42,8 @@ export interface AttendanceDayState {
   reload: () => Promise<void>;
   /** Whether this worker can be marked by hand today, and why not when they cannot. */
   markable: (profileId: Uuid, isAlwaysRemote: boolean) => { canMark: boolean; reason: string | null };
+  /** Set once Thursday's hand-marking has closed for the person looking, to say so once. */
+  closedMessage: string | null;
   mark: (profileId: Uuid, status: AttendanceStatus) => Promise<void>;
 }
 
@@ -47,6 +53,16 @@ export function useAttendanceDay(schoolYearId: string): AttendanceDayState {
   const [isReady, setReady] = useState(false);
 
   const window = useMemo(() => markableToday(TODAY), []);
+
+  /*
+   * Thursday's hand-marking closes at 7:30pm, or midnight for a Super Admin. The time is re-read
+   * every 15 seconds, so a screen open across 7:30 closes itself within a quarter of a minute of
+   * the database, which enforces the same times.
+   */
+  const now = useChurchNow();
+  const { session: viewer } = useSession();
+  const isSuperAdmin = viewer?.roles.includes('super_admin') ?? false;
+  const isPrepClosed = day?.kind === 'prep' && !prepMarkingOpen(now, day.on, isSuperAdmin);
 
   const reload = useCallback(async () => {
     if (schoolYearId === '' || window.kind === null || window.on === null) {
@@ -110,6 +126,7 @@ export function useAttendanceDay(schoolYearId: string): AttendanceDayState {
         // A combined session puts the whole workforce online, so nobody is marked by hand.
         isAttendingOnline: day.session?.mode === 'combined' || day.onlineIds.has(profileId),
         recordedByRoom: day.measuredByRoom.has(profileId),
+        isClosed: isPrepClosed,
       });
 
       return {
@@ -117,7 +134,7 @@ export function useAttendanceDay(schoolYearId: string): AttendanceDayState {
         reason: result.block === null ? null : PREP_MARK_BLOCK_MESSAGE[result.block],
       };
     },
-    [day],
+    [day, isPrepClosed],
   );
 
   const mark = useCallback(
@@ -134,5 +151,12 @@ export function useAttendanceDay(schoolYearId: string): AttendanceDayState {
     [repository, schoolYearId, day],
   );
 
-  return { day, isReady, reload, markable, mark };
+  return {
+    day,
+    isReady,
+    reload,
+    markable,
+    mark,
+    closedMessage: isPrepClosed ? PREP_MARKING_CLOSED_MESSAGE : null,
+  };
 }

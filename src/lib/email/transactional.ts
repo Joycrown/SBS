@@ -1,5 +1,6 @@
 import { surnameRepeats } from '@/lib/domain/credentials';
-import { prepJoinUrl, signInUrl } from './config';
+import { googleCalendarUrl } from './calendar';
+import { prepCalendarUrl, prepJoinUrl, signInUrl } from './config';
 import { compose } from './layout';
 import type { EmailMessage } from './send';
 import { escapeHtml, greetingName, inWords } from './text';
@@ -86,10 +87,19 @@ const CLOSE_TO_START =
  * letter states the year's figure rather than assuming five.
  */
 export function prepLinkEmail(
-  input: WorkerRecipient & { sessionDate: string; reason: PrepLinkReason; allowance: number },
+  input: WorkerRecipient & {
+    sessionDate: string;
+    /** The same Thursday as `YYYY-MM-DD`, for the calendar links. */
+    sessionOn: string;
+    reason: PrepLinkReason;
+    allowance: number;
+  },
 ): EmailMessage {
   const date = `<strong>${escapeHtml(input.sessionDate)}</strong>`;
   const freeThursdays = `${inWords(input.allowance)} free online Thursdays`;
+
+  // Escaped: an href with a raw `&` is malformed HTML, and the Google link's query is full of them.
+  const calendar = `Add it to your calendar for a reminder: <a href="${escapeHtml(googleCalendarUrl(input.sessionOn, prepJoinUrl()))}">Google Calendar</a> · <a href="${escapeHtml(prepCalendarUrl(input.sessionOn))}">iPhone or Outlook</a>.`;
 
   const copy: Record<PrepLinkReason, { subject: string; body: string[] }> = {
     always_remote: {
@@ -98,6 +108,7 @@ export function prepLinkEmail(
         `Here is your link for Thursday’s SBS preparatory class on ${date}.`,
         'You are scheduled to join the class online as an always-remote worker.',
         CLOSE_TO_START,
+        calendar,
         'God bless you, and thank you for serving.',
       ],
     },
@@ -107,6 +118,7 @@ export function prepLinkEmail(
         `You can join Thursday’s preparatory class online on ${date} using the link below.`,
         `This is one of your ${freeThursdays} for the school year.`,
         CLOSE_TO_START,
+        calendar,
         'Have a blessed preparation.',
       ],
     },
@@ -115,6 +127,7 @@ export function prepLinkEmail(
       body: [
         `You can join Thursday’s preparatory class online on ${date} using the link below.`,
         CLOSE_TO_START,
+        calendar,
         'Have a blessed preparation.',
       ],
     },
@@ -127,6 +140,7 @@ export function prepLinkEmail(
           ? [`This is a combined online session, so it does not use one of your ${freeThursdays}.`]
           : []),
         CLOSE_TO_START,
+        calendar,
         'God bless you, and see you online.',
       ],
     },

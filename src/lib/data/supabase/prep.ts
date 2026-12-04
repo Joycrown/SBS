@@ -16,9 +16,11 @@ import {
   toProfile,
   toSundayAttendance,
 } from '@/lib/supabase/mappers';
+import { PREP_MARKING_CLOSED_MESSAGE } from '@/lib/domain/attendanceWindow';
 import { GRANT_CUTOFF_HOUR_LAGOS, isPastGrantCutoff } from '@/lib/domain/passRequest';
 import {
   embedded,
+  RepositoryError,
   unwrap,
   unwrapMaybe,
   type Client,
@@ -190,42 +192,55 @@ export async function markPrepAttendance(
 
   const markedBy = await requireActingProfileId(client);
 
-  if (existing !== null) {
-    if (existing.source === 'self_checkin' || existing.source === 'webhook') {
-      throw new Error('Attendance recorded from the prep room cannot be changed by hand.');
+  if (existing !== null && (existing.source === 'self_checkin' || existing.source === 'webhook')) {
+    throw new Error('Attendance recorded from the prep room cannot be changed by hand.');
+  }
+
+  try {
+    if (existing !== null) {
+      const row = unwrap(
+        await client
+          .from('prep_attendance')
+          .update({ status, marked_by: markedBy })
+          .eq('id', existing.id)
+          .select('*')
+          .single(),
+        'Saving prep attendance',
+      );
+
+      return toPrepAttendance(row);
     }
 
     const row = unwrap(
       await client
         .from('prep_attendance')
-        .update({ status, marked_by: markedBy })
-        .eq('id', existing.id)
+        .insert({
+          prep_session_id: prepSessionId,
+          profile_id: profileId,
+          status,
+          minutes_present: 0,
+          free_thursday_used: false,
+          source: 'manual',
+          marked_by: markedBy,
+        })
         .select('*')
         .single(),
       'Saving prep attendance',
     );
 
     return toPrepAttendance(row);
+  } catch (error) {
+    /*
+     * Refused by the database's close (migration 0029): 7:30pm, or midnight for a Super Admin. A
+     * screen open across it can still send one in the seconds before it greys itself out. An insert
+     * is refused outright (42501); an update finds no row it may change (PGRST116). Either way the
+     * person needs the reason, not a permission error.
+     */
+    if (error instanceof RepositoryError && (error.code === '42501' || error.code === 'PGRST116')) {
+      throw new Error(PREP_MARKING_CLOSED_MESSAGE);
+    }
+    throw error;
   }
-
-  const row = unwrap(
-    await client
-      .from('prep_attendance')
-      .insert({
-        prep_session_id: prepSessionId,
-        profile_id: profileId,
-        status,
-        minutes_present: 0,
-        free_thursday_used: false,
-        source: 'manual',
-        marked_by: markedBy,
-      })
-      .select('*')
-      .single(),
-    'Saving prep attendance',
-  );
-
-  return toPrepAttendance(row);
 }
 
 export async function getPrepStanding(
@@ -305,7 +320,12 @@ export async function getPrepRoomAccess(
   // standing below has to wait, for the session's year.
   const [sessionResult, profileResult, requestResult, attendanceResult] = await Promise.all([
     client.from('prep_sessions').select('*').eq('id', prepSessionId).maybeSingle(),
-    client.from('profiles').select('id, is_always_remote').eq('id', profileId).maybeSingle(),
+    // Roles alongside, to let a Super Admin in to start the class.
+    client
+      .from('profiles')
+      .select('id, is_always_remote, profile_roles(role)')
+      .eq('id', profileId)
+      .maybeSingle(),
     client
       .from('pass_requests')
       .select('*')
@@ -329,15 +349,23 @@ export async function getPrepRoomAccess(
 
   /*
    * Eligibility is decided here rather than in the browser: always-remote, an approved pass for this
-   * week, or a session the whole workforce attends online.
+   * week, or a session the whole workforce attends online — or a Super Admin, who hosts it.
    *
    * The status is checked, not merely the row's existence. A request awaiting approval is a row in
    * this table too, and letting one through would make the approval step decorative.
+   *
+   * A Super Admin is let in whatever else is true. Only they can start the class, and the button is
+   * in the room, so leaving them out meant that on an ordinary Thursday nobody could open it. They
+   * use no allowance doing so: they are hosting, not attending online.
    */
   const isApproved =
     request !== null && (request.status === 'granted' || request.status === 'consumed');
+  const isHost = embedded<Array<{ role: string }>>(profile.profile_roles).some(
+    (row) => row.role === 'super_admin',
+  );
 
-  const canJoin = profile.is_always_remote || session.mode === 'combined' || isApproved;
+  const canJoin =
+    isHost || profile.is_always_remote || session.mode === 'combined' || isApproved;
 
   return {
     session: toPrepSession(session),

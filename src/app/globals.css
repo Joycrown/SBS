@@ -16,9 +16,15 @@
    * own pane — otherwise the window shows a second scrollbar beside the real one, scrolling
    * nothing. Applied by the shell rather than to body outright, because the sign-in, welcome and
    * not-found pages are `min-h-dvh` and do need the document to scroll on a short window.
+   *
+   * Nor may the document bounce or slide: on a phone, dragging past an edge moved the whole app and
+   * showed the blank page behind it. Locked on html as well as body, because iOS Safari scrolls the
+   * root on its own terms when only body is locked. The shell has its own pull-to-refresh, so the
+   * browser's is not missed.
    */
+  html:has([data-viewport-locked]),
   body:has([data-viewport-locked]) {
-    @apply overflow-hidden;
+    @apply overflow-hidden overscroll-none;
   }
 }
 

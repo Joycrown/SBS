@@ -35,7 +35,7 @@ export function AttendanceMarking({
   const { notify } = useToast();
   const [isBusy, setBusy] = useState(false);
 
-  const { day, isReady, markable, mark } = attendance;
+  const { day, isReady, markable, mark, closedMessage } = attendance;
 
   if (!isReady) return <Skeleton className="h-28 w-full" />;
 
@@ -97,7 +97,10 @@ export function AttendanceMarking({
       />
 
       <div className="space-y-3 p-4">
-        {selectedIds.length === 0 ? (
+        {/* Said once here, rather than leaving every worker's buttons gone without a reason. */}
+        {closedMessage !== null ? (
+          <p className="text-sm text-slate-600">{closedMessage}</p>
+        ) : selectedIds.length === 0 ? (
           <p className="text-sm text-slate-500">
             Tick workers in the list below to mark several at once, or open one for their own record.
           </p>

@@ -4,6 +4,13 @@ import type { PrepAttendance, PrepSession } from '@/lib/data/types';
 export const MIN_PRESENCE_MINUTES = 20;
 
 /**
+ * When Thursday's class runs, in Lagos, as `HH:MM`. Put on the calendar entry the link email
+ * offers, so a worker's reminder goes off before the class rather than at some guessed hour.
+ */
+export const PREP_CLASS_STARTS = '18:00';
+export const PREP_CLASS_ENDS = '19:30';
+
+/**
  * Every absence states its cause, so a worker never sees an unexplained mark. Shared by the
  * worker's own attendance screen and the Super Admin's workforce record.
  *

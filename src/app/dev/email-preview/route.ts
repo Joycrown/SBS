@@ -80,7 +80,13 @@ function absence(stage: AbsenceStage): EmailMessage {
 }
 
 function prepLink(reason: PrepLinkReason): EmailMessage {
-  return prepLinkEmail({ ...WORKER, sessionDate: THURSDAY, reason, allowance: 5 });
+  return prepLinkEmail({
+    ...WORKER,
+    sessionDate: THURSDAY,
+    sessionOn: '2026-09-03',
+    reason,
+    allowance: 5,
+  });
 }
 
 function workforce(day: WorkforceDay, moment: WorkforceAbsenceMoment): EmailMessage {
