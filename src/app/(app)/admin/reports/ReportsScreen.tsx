@@ -289,17 +289,19 @@ export function ReportsScreen() {
         [
           'quarter',
           'sundays_held',
-          'students_enrolled',
-          'visitors_present',
+          'students_registered',
           'visitors_enrolled',
+          'total_students',
+          'visitors',
           `students_missing_over_${ABSENCE_CONCERN_THRESHOLD}`,
         ],
         rows.map((row) => [
           row.quarter.label,
           String(row.sundaysHeld),
+          String(row.studentsRegistered),
+          String(row.visitorsEnrolled),
           String(row.studentsEnrolled),
           String(row.visitorsPresent),
-          String(row.visitorsEnrolled),
           String(row.studentsFrequentlyAbsent),
         ]),
       ),
@@ -453,7 +455,7 @@ export function ReportsScreen() {
           subtitle={yearLabel}
           onDownload={() => exportByQuarter(state.byQuarter)}
           canDownload={state.byQuarter.length > 0}
-          footnote={`“Absent often” counts students who missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays in that quarter.`}
+          footnote={`Total students is students registered plus visitors enrolled. Visitors counts each guest once, however many Sundays they came. “Absent often” counts students who missed more than ${ABSENCE_CONCERN_THRESHOLD} Sundays in that quarter.`}
         >
           {state.byQuarter.length === 0 ? (
             <EmptyState
@@ -467,9 +469,10 @@ export function ReportsScreen() {
                 <TableRow>
                   <TableHeaderCell isPinned>Quarter</TableHeaderCell>
                   <TableHeaderCell>Sundays held</TableHeaderCell>
-                  <TableHeaderCell>Students</TableHeaderCell>
+                  <TableHeaderCell>Students registered</TableHeaderCell>
+                  <TableHeaderCell>Visitors enrolled</TableHeaderCell>
+                  <TableHeaderCell>Total students</TableHeaderCell>
                   <TableHeaderCell>Visitors</TableHeaderCell>
-                  <TableHeaderCell>Visitors who joined</TableHeaderCell>
                   <TableHeaderCell className="text-right">Absent often</TableHeaderCell>
                 </TableRow>
               </TableHead>
@@ -481,17 +484,20 @@ export function ReportsScreen() {
                     </TableCell>
                     {/* A row of zeros reads as a quarter nobody came to. Say what it is instead. */}
                     {hasNotStarted(row.quarter) ? (
-                      <TableCell colSpan={5} className="text-slate-400">
+                      <TableCell colSpan={6} className="text-slate-400">
                         Not started yet · begins {formatDateShort(row.quarter.startsOn)}
                       </TableCell>
                     ) : (
                       <>
                         <TableCell>{row.sundaysHeld}</TableCell>
-                        <TableCell>{row.studentsEnrolled}</TableCell>
-                        <TableCell>{row.visitorsPresent}</TableCell>
+                        <TableCell>{row.studentsRegistered}</TableCell>
                         <TableCell>
                           <Count value={row.visitorsEnrolled} tone="success" />
                         </TableCell>
+                        <TableCell className="font-semibold text-slate-900">
+                          {row.studentsEnrolled}
+                        </TableCell>
+                        <TableCell>{row.visitorsPresent}</TableCell>
                         <TableCell className="text-right">
                           <Count value={row.studentsFrequentlyAbsent} tone="warning" />
                         </TableCell>

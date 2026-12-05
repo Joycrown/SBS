@@ -416,10 +416,15 @@ export interface QuarterReportRow {
    * this reads as "we had 14 guests" rather than as footfall.
    */
   visitorsPresent: number;
-  /** Visitors who became students during the quarter. */
-  visitorsEnrolled: number;
-  /** Students enrolled at any point in the quarter, whether or not they are still on a roster. */
+  /**
+   * Students enrolled at any point in the quarter, whether or not they are still on a roster. Always
+   * `studentsRegistered` plus `visitorsEnrolled`.
+   */
   studentsEnrolled: number;
+  /** Of those, the ones registered as students outright. */
+  studentsRegistered: number;
+  /** Of those, the ones who first came as visitors and were then enrolled. */
+  visitorsEnrolled: number;
   /**
    * Students with more than `ABSENCE_CONCERN_THRESHOLD` recorded absences. An unmarked Sunday is
    * the class's omission rather than the student's absence, so it is not counted against them.
