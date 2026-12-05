@@ -1562,7 +1562,7 @@ export async function listQuarterReport(
 
   // The quarters alongside the rest rather than before it: none of the other reads needs them, and
   // they are usually cached.
-  const [quarters, sessions, visitors, visitorMarks, enrolments, absences] = await Promise.all([
+  const [quarters, sessions, visitorMarks, enrolments, absences] = await Promise.all([
     listQuarters(client, schoolYearId),
     // Sundays actually reached, so a quarter still running is not judged on weeks it has not held.
     unwrapAll(
@@ -1575,16 +1575,6 @@ export async function listQuarterReport(
           .order('id')
           .range(from, to),
       'Loading the Sundays',
-    ),
-    unwrapAll(
-      (from, to) =>
-        client
-          .from('visitors')
-          .select('id, first_seen_on, converted_student_id', { count: 'exact' })
-          .eq('school_year_id', schoolYearId)
-          .order('id')
-          .range(from, to),
-      'Loading visitors',
     ),
     unwrapAll(
       (from, to) =>
@@ -1604,7 +1594,9 @@ export async function listQuarterReport(
       (from, to) =>
         client
           .from('enrollments')
-          .select('student_id, started_on, ended_on', { count: 'exact' })
+          .select('student_id, started_on, ended_on, students(converted_from_visitor_id)', {
+            count: 'exact',
+          })
           .eq('school_year_id', schoolYearId)
           .order('id')
           .range(from, to),
@@ -1626,7 +1618,15 @@ export async function listQuarterReport(
   ]);
 
   return quarters.map((q) => {
-    const inQuarter = (date: DateOnly): boolean => date >= q.startsOn && date <= q.endsOn;
+    // Enrolled at any point in the quarter, whether or not they are still on a roster, and keyed by
+    // student so one moved between classes counts once. The value records how they came in.
+    const enrolled = new Map<string, boolean>();
+    for (const row of enrolments as EnrolmentSpan[]) {
+      if (row.started_on <= q.endsOn && (row.ended_on === null || row.ended_on >= q.startsOn)) {
+        enrolled.set(row.student_id, row.students?.converted_from_visitor_id != null);
+      }
+    }
+    const fromVisitors = [...enrolled.values()].filter(Boolean).length;
 
     // Counted once each, so a visitor who came four Sundays is one guest, not four.
     const visitorIds = new Set(
@@ -1650,24 +1650,20 @@ export async function listQuarterReport(
           .map((row) => (row as { session_date: string }).session_date),
       ).size,
       visitorsPresent: visitorIds.size,
-      visitorsEnrolled: visitors.filter(
-        (row) =>
-          (row as { converted_student_id: string | null }).converted_student_id !== null &&
-          inQuarter((row as { first_seen_on: string }).first_seen_on),
-      ).length,
-      // Enrolled at any point in the quarter, whether or not they are still on a roster.
-      studentsEnrolled: new Set(
-        enrolments
-          .filter((row) => {
-            const started = (row as { started_on: string }).started_on;
-            const ended = (row as { ended_on: string | null }).ended_on;
-            return started <= q.endsOn && (ended === null || ended >= q.startsOn);
-          })
-          .map((row) => (row as { student_id: string }).student_id),
-      ).size,
+      studentsEnrolled: enrolled.size,
+      studentsRegistered: enrolled.size - fromVisitors,
+      visitorsEnrolled: fromVisitors,
       studentsFrequentlyAbsent: [...absenceCounts.values()].filter(isFrequentlyAbsent).length,
     };
   });
+}
+
+/** An enrolment's span, with whether its student first came as a visitor. */
+interface EnrolmentSpan {
+  student_id: string;
+  started_on: DateOnly;
+  ended_on: DateOnly | null;
+  students: { converted_from_visitor_id: string | null } | null;
 }
 
 /** The quarter a row's embedded session belongs to. */
