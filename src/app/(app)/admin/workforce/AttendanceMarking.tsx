@@ -6,8 +6,7 @@ import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/component
 import type { WorkforceRow } from '@/lib/data/repository';
 import type { Uuid } from '@/lib/data/types';
 import { formatDate } from '@/lib/domain/calendar';
-import { TODAY } from '@/lib/domain/clock';
-import { MARKABLE_LABEL, nextMarkableDay } from '@/lib/domain/attendanceWindow';
+import { MARKABLE_LABEL } from '@/lib/domain/attendanceWindow';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { AttendanceDayState } from './useAttendanceDay';
 
@@ -35,12 +34,11 @@ export function AttendanceMarking({
   const { notify } = useToast();
   const [isBusy, setBusy] = useState(false);
 
-  const { day, isReady, markable, mark, closedMessage } = attendance;
+  const { day, nextDay: next, isReady, markable, mark, closedMessage } = attendance;
 
   if (!isReady) return <Skeleton className="h-28 w-full" />;
 
   if (day === null) {
-    const next = nextMarkableDay(TODAY);
     return (
       <Card className="p-4">
         <div className="flex items-center gap-2">
@@ -56,11 +54,14 @@ export function AttendanceMarking({
     );
   }
 
-  const eligible = workforce.filter(
-    (row) => markable(row.profile.id, row.profile.isAlwaysRemote).canMark,
-  );
+  // Those a person marks: everyone on site. Online workers can be marked one at a time if the room
+  // missed them, but a bulk "present" must not stand in for the room's measurement.
+  const eligible = workforce.filter((row) => {
+    const result = markable(row.profile.id, row.profile.isAlwaysRemote);
+    return result.canMark && !result.isOnline;
+  });
   const marked = eligible.filter((row) => day.status.has(row.profile.id)).length;
-  // A bulk mark applies to the ticked workers, narrowed to those it can legally touch.
+  // A bulk mark applies to the ticked workers, narrowed to those it may touch.
   const chosen = eligible.filter((row) => selectedIds.includes(row.profile.id));
 
   async function markMany(rows: readonly WorkforceRow[]): Promise<void> {
@@ -116,8 +117,9 @@ export function AttendanceMarking({
             </Button>
             {chosen.length < selectedIds.length ? (
               <p className="text-xs text-slate-500">
-                {selectedIds.length - chosen.length} of the {selectedIds.length} selected cannot be
-                marked by hand today — the prep room records those.
+                {selectedIds.length - chosen.length} of the {selectedIds.length} selected are
+                attending online, so the prep room records them. Open one to mark them by hand if
+                the room missed them.
               </p>
             ) : null}
           </>
@@ -125,8 +127,8 @@ export function AttendanceMarking({
 
         {day.kind === 'prep' && day.onlineIds.size > 0 ? (
           <p className="text-xs text-slate-400">
-            Workers attending online are not listed for marking. Their minutes come from the prep
-            room, so the record arrives on its own.
+            Workers attending online are left out of marking several at once: the prep room records
+            their minutes. If it missed someone, open them to mark them by hand.
           </p>
         ) : null}
       </div>

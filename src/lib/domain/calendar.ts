@@ -56,6 +56,11 @@ export function isSunday(value: DateOnly): boolean {
   return parseDateOnly(value).getUTCDay() === 0;
 }
 
+/** `2027-07-15` as `Thursday`. Pinned to UTC for the same reason as `formatDate`. */
+export function weekdayName(value: DateOnly): string {
+  return parseDateOnly(value).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
+}
+
 /** Thursday of the week containing the given Sunday, three days earlier. */
 export function prepDateForSunday(sunday: DateOnly): DateOnly {
   return addDays(sunday, -3);

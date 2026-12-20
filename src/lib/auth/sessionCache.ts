@@ -28,6 +28,15 @@ export function cachedSession(
   return cached;
 }
 
+/**
+ * Applies a change the signed-in person just made to themselves — their name — to the held session,
+ * so the next page shows it without another round trip, and without the stale one coming back.
+ */
+export function patchCachedSession(patch: Partial<SessionState>): void {
+  if (cached === null) return;
+  cached = cached.then((session) => (session === null ? null : { ...session, ...patch }));
+}
+
 /** Drops the cached session, so the next mount re-reads it. */
 export function invalidateSession(): void {
   cached = null;

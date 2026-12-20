@@ -236,6 +236,9 @@ export class SupabaseRepository implements Repository {
 
   getProfile: Repository['getProfile'] = (profileId) => workforce.getProfile(this.client, profileId);
 
+  updateProfileName: Repository['updateProfileName'] = (profileId, input) =>
+    workforce.updateProfileName(this.client, profileId, input);
+
   assignToClass: Repository['assignToClass'] = (profileId, classId, position) =>
     workforce.assignToClass(this.client, profileId, classId, position);
 
@@ -284,6 +287,15 @@ export class SupabaseRepository implements Repository {
 
   endPrepSession: Repository['endPrepSession'] = (sessionId) =>
     prep.endPrepSession(this.client, sessionId);
+
+  setPrepSessionMode: Repository['setPrepSessionMode'] = (sessionId, mode) =>
+    prep.setPrepSessionMode(this.client, sessionId, mode);
+
+  addPrepSession: Repository['addPrepSession'] = (yearId, on) =>
+    prep.addPrepSession(this.client, yearId, on);
+
+  removePrepSession: Repository['removePrepSession'] = (sessionId) =>
+    prep.removePrepSession(this.client, sessionId);
 
   listPrepAttendance: Repository['listPrepAttendance'] = (sessionId) =>
     prep.listPrepAttendance(this.client, sessionId);

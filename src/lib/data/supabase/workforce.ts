@@ -10,6 +10,7 @@ import type {
   AdministratorRow,
   CreateWorkerInput,
   InvitationRow,
+  UpdateProfileNameInput,
   WorkerDetail,
   WorkerImportOutcome,
   WorkforceRow,
@@ -81,20 +82,16 @@ async function countSundaysHeld(client: Client, schoolYearId: Uuid): Promise<num
 }
 
 /**
- * Everyone who teaches, which is not everyone with an account.
+ * Everyone holding the workforce role, with the ids of those who also hold the admin role.
  *
- * Super Admins are excluded even when a profile also carries the workforce role. Administering the
- * school is not teaching in it: they take no class, sit no Thursday prep, and have no attendance of
- * their own, so listing them would put a row on the roster that none of its columns describe.
+ * The workforce role alone decides it, whatever else someone holds. Super Admins used to be left
+ * out even when they also carried it, on the reasoning that administering the school is not
+ * teaching in it — but a Super Admin who still sits Thursday prep and serves on Sunday then
+ * vanished from the roster and the marking list the day they were promoted, with no way to record
+ * them. A Super Admin who is not part of the workforce simply does not hold the role.
  *
- * Filtered here rather than in each caller, so the roster, the reports and the attendance marking
+ * Decided here rather than in each caller, so the roster, the reports and the attendance marking
  * cannot disagree about who the workforce is.
- */
-/**
- * The workforce, with the ids of those who also hold the admin role.
- *
- * Every role is already fetched here to filter Super Admins out of the list, so reporting who is an
- * admin costs nothing extra — the alternative was a second query per row, or per screen.
  */
 async function workforceProfiles(
   client: Client,
@@ -111,12 +108,13 @@ async function workforceProfiles(
   const rolesOf = (row: (typeof rows)[number]): string[] =>
     embedded<Array<{ role: string }>>(row.all_roles).map((entry) => entry.role);
 
-  const kept = rows.filter((row) => !rolesOf(row).includes('super_admin'));
-
   return {
-    profiles: kept as Array<Row<'profiles'>>,
+    profiles: rows as Array<Row<'profiles'>>,
+    // Super Admins too: they can mark attendance, which is what the badge on the roster says.
     adminIds: new Set(
-      kept.filter((row) => rolesOf(row).includes('admin')).map((row) => row.id as Uuid),
+      rows
+        .filter((row) => rolesOf(row).some((role) => role === 'admin' || role === 'super_admin'))
+        .map((row) => row.id as Uuid),
     ),
   };
 }
@@ -141,6 +139,35 @@ export async function getProfile(client: Client, profileId: Uuid): Promise<Profi
     'Loading the profile',
   );
   return row === null ? null : toProfile(row);
+}
+
+/**
+ * Corrects a name. The policies decide who: anyone their own (`profiles_self_update`, held to the
+ * name by migration 0032), a Super Admin anyone's (`profiles_admin_write`). A refused update finds
+ * no row it may change, and says so rather than reporting a missing record.
+ */
+export async function updateProfileName(
+  client: Client,
+  profileId: Uuid,
+  input: UpdateProfileNameInput,
+): Promise<Profile> {
+  // Spaces tidied, since names are typed on phones: a double space or a trailing one is never meant.
+  const fullName = input.fullName.trim().replace(/\s+/g, ' ');
+  if (fullName === '') throw new Error('Enter a name.');
+  const surname = input.surname?.trim().replace(/\s+/g, ' ') ?? '';
+
+  const rows = unwrap(
+    await client
+      .from('profiles')
+      .update({ full_name: fullName, surname: surname === '' ? null : surname })
+      .eq('id', profileId)
+      .select('*'),
+    'Saving the name',
+  );
+
+  const row = rows[0];
+  if (row === undefined) throw new Error('You can only change your own name.');
+  return toProfile(row);
 }
 
 export async function listWorkforceRows(

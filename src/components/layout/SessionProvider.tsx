@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getRepository } from '@/lib/data/provider';
-import { cachedSession, invalidateSession } from '@/lib/auth/sessionCache';
+import { cachedSession, invalidateSession, patchCachedSession } from '@/lib/auth/sessionCache';
 import { browserClient } from '@/lib/supabase/clients';
 import { loadFailureMessage } from '@/lib/utils/errorMessage';
 import type { AppRole, Quarter, SchoolYear, Uuid } from '@/lib/data/types';
@@ -46,6 +46,8 @@ interface SessionContextValue {
    */
   loadError: string | null;
   retry: () => void;
+  /** Shows a name they just corrected for themselves everywhere, without reloading the session. */
+  rename: (fullName: string) => void;
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
@@ -170,9 +172,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
   }, [attempt]);
 
+  const rename = useCallback((fullName: string) => {
+    patchCachedSession({ fullName });
+    setSession((current) => (current === null ? null : { ...current, fullName }));
+  }, []);
+
   const value = useMemo<SessionContextValue>(
-    () => ({ session, isReady, loadError, retry }),
-    [session, isReady, loadError, retry],
+    () => ({ session, isReady, loadError, retry, rename }),
+    [session, isReady, loadError, retry, rename],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

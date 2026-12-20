@@ -292,10 +292,11 @@ export async function createStudent(
 }
 
 /**
- * The next code in the category's sequence for the year.
+ * A proposed code: right year and category, but only a guess at the number.
  *
- * Reading the highest existing code races if two people enrol at the same moment, but the column is
- * unique so the loser gets a constraint error rather than a duplicate, and retrying succeeds.
+ * The guess is read as the signed-in user, and a teacher sees only their own class's students, so
+ * it is often a number another class already holds. The database replaces the number on insert
+ * with the true next one (migration 0030), so only the prefix of what this returns is kept.
  */
 async function nextStudentCode(
   client: Client,

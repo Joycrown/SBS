@@ -1,16 +1,18 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Card, CardHeader, Skeleton } from '@/components/ui';
+import { Pencil } from 'lucide-react';
+import { Button, Card, CardHeader, Skeleton } from '@/components/ui';
 import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import type { Profile } from '@/lib/data/types';
 import { formatPhone } from '@/lib/domain/credentials';
 import { ChangePasswordCard } from './ChangePasswordCard';
+import { EditNameModal, type EditNameTarget } from './EditNameModal';
 
-/** Everyone's own account: who the app thinks they are, and their password. */
+/** Everyone's own account: who the app thinks they are, their name, and their password. */
 export function AccountScreen() {
-  const { session: appSession, isReady } = useSession();
+  const { session: appSession, isReady, rename } = useSession();
   const repository = useMemo(() => getRepository(), []);
   const [profile, setProfile] = useState<Profile | null>(null);
 
@@ -43,6 +45,7 @@ export function AccountScreen() {
   }, [profileId, repository]);
 
   const session = appSession;
+  const [editing, setEditing] = useState<EditNameTarget | null>(null);
 
   if (!isReady || session === null) {
     return (
@@ -58,6 +61,31 @@ export function AccountScreen() {
       <Card>
         <CardHeader title={session.fullName} subtitle="Your details" />
         <dl className="divide-y divide-slate-100 border-t border-slate-100">
+          {/* Theirs to correct, unlike the rest: nobody knows how their name is spelt better. */}
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <dt className="text-sm text-slate-500">Name</dt>
+            <dd className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-sm font-semibold text-slate-900">
+                {session.fullName}
+              </span>
+              {profile === null ? null : (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setEditing({
+                      profileId: profile.id,
+                      fullName: profile.fullName,
+                      surname: profile.surname,
+                    })
+                  }
+                >
+                  <Pencil aria-hidden className="h-3.5 w-3.5" />
+                  Edit
+                </Button>
+              )}
+            </dd>
+          </div>
           {/* Phone first: it is the thing they sign in with, so it is the thing worth confirming. */}
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <dt className="text-sm text-slate-500">Phone</dt>
@@ -77,11 +105,22 @@ export function AccountScreen() {
           )}
         </dl>
         <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">
-          Ask the Sunday Bible School administrator to correct any of these.
+          Ask the Sunday Bible School administrator to correct your phone, email or class.
         </p>
       </Card>
 
       <ChangePasswordCard phone={profile === null ? 'your phone number' : formatPhone(profile.phone)} />
+
+      <EditNameModal
+        target={editing}
+        isSelf
+        onClose={() => setEditing(null)}
+        onSaved={(saved) => {
+          setProfile(saved);
+          // The header and sidebar read the session, so they change with it.
+          rename(saved.fullName);
+        }}
+      />
     </div>
   );
 }

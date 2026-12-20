@@ -1,3 +1,4 @@
+import { weekdayName } from '@/lib/domain/calendar';
 import { surnameRepeats } from '@/lib/domain/credentials';
 import { googleCalendarUrl } from './calendar';
 import { prepCalendarUrl, prepJoinUrl, signInUrl } from './config';
@@ -97,15 +98,17 @@ export function prepLinkEmail(
 ): EmailMessage {
   const date = `<strong>${escapeHtml(input.sessionDate)}</strong>`;
   const freeThursdays = `${inWords(input.allowance)} free online Thursdays`;
+  // Usually Thursday, but a Super Admin can add an online class on another day.
+  const day = weekdayName(input.sessionOn);
 
   // Escaped: an href with a raw `&` is malformed HTML, and the Google link's query is full of them.
   const calendar = `Add it to your calendar for a reminder: <a href="${escapeHtml(googleCalendarUrl(input.sessionOn, prepJoinUrl()))}">Google Calendar</a> · <a href="${escapeHtml(prepCalendarUrl(input.sessionOn))}">iPhone or Outlook</a>.`;
 
   const copy: Record<PrepLinkReason, { subject: string; body: string[] }> = {
     always_remote: {
-      subject: 'Your Thursday prep link',
+      subject: `Your ${day} prep link`,
       body: [
-        `Here is your link for Thursday’s SBS preparatory class on ${date}.`,
+        `Here is your link for ${day}’s SBS preparatory class on ${date}.`,
         'You are scheduled to join the class online as an always-remote worker.',
         CLOSE_TO_START,
         calendar,
@@ -113,9 +116,9 @@ export function prepLinkEmail(
       ],
     },
     free_thursday: {
-      subject: 'Your online prep link for Thursday',
+      subject: `Your online prep link for ${day}`,
       body: [
-        `You can join Thursday’s preparatory class online on ${date} using the link below.`,
+        `You can join ${day}’s preparatory class online on ${date} using the link below.`,
         `This is one of your ${freeThursdays} for the school year.`,
         CLOSE_TO_START,
         calendar,
@@ -123,18 +126,18 @@ export function prepLinkEmail(
       ],
     },
     extra_pass: {
-      subject: 'Your online prep link for Thursday',
+      subject: `Your online prep link for ${day}`,
       body: [
-        `You can join Thursday’s preparatory class online on ${date} using the link below.`,
+        `You can join ${day}’s preparatory class online on ${date} using the link below.`,
         CLOSE_TO_START,
         calendar,
         'Have a blessed preparation.',
       ],
     },
     combined: {
-      subject: 'Thursday prep is online',
+      subject: `${day} prep is online`,
       body: [
-        `Thursday’s SBS preparatory class on ${date} will be held online for everyone.`,
+        `${day}’s SBS preparatory class on ${date} will be held online for everyone.`,
         // A year with no free Thursdays has none to spare, so there is nothing to reassure about.
         ...(input.allowance > 0
           ? [`This is a combined online session, so it does not use one of your ${freeThursdays}.`]
@@ -151,7 +154,7 @@ export function prepLinkEmail(
   return compose({
     to: input.to,
     subject,
-    eyebrow: 'Thursday preparatory class',
+    eyebrow: `${day} preparatory class`,
     paragraphs: [salutation(input), ...body],
     action: { label: 'Join the preparatory class', href: prepJoinUrl() },
   });
