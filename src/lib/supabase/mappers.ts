@@ -79,6 +79,7 @@ export function toProfile(row: Row<'profiles'>): Profile {
     id: row.id,
     authUserId: row.auth_user_id,
     fullName: row.full_name,
+    surname: row.surname,
     phone: row.phone,
     email: row.email,
     gender: row.gender,

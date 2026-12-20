@@ -31,6 +31,7 @@ import {
   requireActingProfileId,
   standingFrom,
   standingInputs,
+  today,
 } from './shared';
 
 export async function listPrepSessions(
@@ -61,10 +62,13 @@ export async function getPrepSession(
 }
 
 /**
- * Opens the session.
+ * Opens the session, or opens it again after it was ended.
  *
  * Idempotent: starting one already under way returns it unchanged rather than resetting the clock,
  * so two administrators pressing it at once cannot move the start time.
+ *
+ * Starting again is allowed only on the Thursday itself. A class ended too early, or ended by
+ * mistake, can be picked up again that evening; a past Thursday's class is over.
  */
 export async function startPrepSession(
   client: Client,
@@ -77,6 +81,9 @@ export async function startPrepSession(
   if (existing === null) throw new Error('That prep session could not be found.');
   if (existing.started_at !== null && existing.ended_at === null) {
     return toPrepSession(existing);
+  }
+  if (existing.session_date < today()) {
+    throw new Error('That Thursday has passed, so its class cannot be started again.');
   }
 
   const startedBy = await requireActingProfileId(client);
@@ -170,9 +177,13 @@ export async function getPrepDay(
 }
 
 /**
- * Manual marking, for someone the room never saw. A record that came from the room itself is not
- * overwritten: presence is measured from webhook events, and letting a hand-entry replace it would
- * make the 20-minute rule negotiable.
+ * Marking by hand: everyone on site, and anyone online the prep room failed to record correctly.
+ *
+ * A record the room made can be replaced. It used to be refused, so the 20-minute rule could not be
+ * argued with, but the room can be wrong — a "left the room" event that never arrives leaves someone
+ * absent at 0 minutes — and there was no way to put that right. The record becomes a manual one, and
+ * the webhook leaves manual records alone, so the correction is not undone by the next room event.
+ * The room's minutes are kept on the row, so what it measured is still on record.
  */
 export async function markPrepAttendance(
   client: Client,
@@ -192,16 +203,12 @@ export async function markPrepAttendance(
 
   const markedBy = await requireActingProfileId(client);
 
-  if (existing !== null && (existing.source === 'self_checkin' || existing.source === 'webhook')) {
-    throw new Error('Attendance recorded from the prep room cannot be changed by hand.');
-  }
-
   try {
     if (existing !== null) {
       const row = unwrap(
         await client
           .from('prep_attendance')
-          .update({ status, marked_by: markedBy })
+          .update({ status, marked_by: markedBy, source: 'manual' })
           .eq('id', existing.id)
           .select('*')
           .single(),
@@ -231,10 +238,10 @@ export async function markPrepAttendance(
     return toPrepAttendance(row);
   } catch (error) {
     /*
-     * Refused by the database's close (migration 0029): 7:30pm, or midnight for a Super Admin. A
-     * screen open across it can still send one in the seconds before it greys itself out. An insert
-     * is refused outright (42501); an update finds no row it may change (PGRST116). Either way the
-     * person needs the reason, not a permission error.
+     * Refused by the database's close (migrations 0029 and 0031): 7:30pm on the Thursday for an
+     * attendance admin. A screen open across it can still send one in the seconds before it greys
+     * itself out. An insert is refused outright (42501); an update finds no row it may change
+     * (PGRST116). Either way the person needs the reason, not a permission error.
      */
     if (error instanceof RepositoryError && (error.code === '42501' || error.code === 'PGRST116')) {
       throw new Error(PREP_MARKING_CLOSED_MESSAGE);

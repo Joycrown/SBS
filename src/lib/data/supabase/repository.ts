@@ -236,6 +236,9 @@ export class SupabaseRepository implements Repository {
 
   getProfile: Repository['getProfile'] = (profileId) => workforce.getProfile(this.client, profileId);
 
+  updateProfileName: Repository['updateProfileName'] = (profileId, input) =>
+    workforce.updateProfileName(this.client, profileId, input);
+
   assignToClass: Repository['assignToClass'] = (profileId, classId, position) =>
     workforce.assignToClass(this.client, profileId, classId, position);
 

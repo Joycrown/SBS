@@ -16,27 +16,53 @@ describe('prepMarkingOpen', () => {
     expect(prepMarkingOpen(at(THURSDAY, '23:00'), THURSDAY, false)).toBe(false);
   });
 
-  it('gives a Super Admin until midnight', () => {
-    expect(prepMarkingOpen(at(THURSDAY, '19:30'), THURSDAY, true)).toBe(true);
-    expect(prepMarkingOpen(at(THURSDAY, '23:59'), THURSDAY, true)).toBe(true);
+  it('is closed to an attendance admin on any other day', () => {
+    expect(prepMarkingOpen(at('2026-12-04', '09:00'), THURSDAY, false)).toBe(false);
+    expect(prepMarkingOpen(at('2026-12-02', '20:00'), THURSDAY, false)).toBe(false);
   });
 
-  it('is closed to everyone on any other day', () => {
-    expect(prepMarkingOpen(at('2026-12-04', '00:00'), THURSDAY, true)).toBe(false);
+  it('stays open to a Super Admin from the Thursday on, with no closing time', () => {
+    expect(prepMarkingOpen(at(THURSDAY, '19:30'), THURSDAY, true)).toBe(true);
+    expect(prepMarkingOpen(at(THURSDAY, '23:59'), THURSDAY, true)).toBe(true);
+    expect(prepMarkingOpen(at('2026-12-04', '00:00'), THURSDAY, true)).toBe(true);
+    expect(prepMarkingOpen(at('2027-01-20', '10:00'), THURSDAY, true)).toBe(true);
+  });
+
+  it('is closed to everyone before the Thursday', () => {
     expect(prepMarkingOpen(at('2026-12-02', '20:00'), THURSDAY, true)).toBe(false);
   });
 });
 
 describe('prepMarkable', () => {
-  const open = { isAlwaysRemote: false, isAttendingOnline: false, recordedByRoom: false };
+  const onSite = { isAlwaysRemote: false, isAttendingOnline: false };
 
-  it('blocks a closed Thursday', () => {
-    expect(prepMarkable({ ...open, isClosed: true })).toEqual({ canMark: false, block: 'closed' });
+  it('lets anyone be marked while open, including those the room records', () => {
+    expect(prepMarkable(onSite)).toEqual({ canMark: true, block: null, online: null });
+    expect(prepMarkable({ ...onSite, isAlwaysRemote: true })).toEqual({
+      canMark: true,
+      block: null,
+      online: 'always_remote',
+    });
+    expect(prepMarkable({ ...onSite, isAttendingOnline: true }).canMark).toBe(true);
   });
 
-  it('still names the room as the reason for someone it records, after closing', () => {
-    expect(prepMarkable({ ...open, recordedByRoom: true, isClosed: true }).block).toBe(
-      'recorded_by_room',
+  it('says why the room records someone, so bulk marking can leave them out', () => {
+    expect(prepMarkable({ ...onSite, isAttendingOnline: true }).online).toBe('attending_online');
+    expect(prepMarkable({ ...onSite, isCombined: true }).online).toBe('combined');
+    // Always-remote is the reason that holds every week, so it wins over this Thursday's.
+    expect(prepMarkable({ isAlwaysRemote: true, isAttendingOnline: true }).online).toBe(
+      'always_remote',
+    );
+  });
+
+  it('blocks a closed Thursday, and still says who the room records', () => {
+    expect(prepMarkable({ ...onSite, isClosed: true })).toEqual({
+      canMark: false,
+      block: 'closed',
+      online: null,
+    });
+    expect(prepMarkable({ ...onSite, isAlwaysRemote: true, isClosed: true }).online).toBe(
+      'always_remote',
     );
   });
 });

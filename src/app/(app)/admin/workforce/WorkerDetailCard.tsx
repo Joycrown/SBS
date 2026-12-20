@@ -1,8 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Gift, Mail, Send } from 'lucide-react';
+import { Gift, Mail, Pencil, Send } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, Checkbox, Modal, Skeleton, useToast } from '@/components/ui';
+import { useSession } from '@/components/layout/SessionProvider';
+import { EditNameModal, type EditNameTarget } from '../../me/account/EditNameModal';
 import { getRepository } from '@/lib/data/provider';
 import type { AppRole, AttendanceStatus, PrepSession } from '@/lib/data/types';
 import type { WorkerDetail } from '@/lib/data/repository';
@@ -26,7 +28,7 @@ import {
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
 import { ChangeEmailModal, type ChangeEmailTarget } from './ChangeEmailModal';
 import { resendInvitation } from './resendInvitation';
-import type { AttendanceDayState } from './useAttendanceDay';
+import { roomRecordLabel, type AttendanceDayState } from './useAttendanceDay';
 
 export interface WorkerDetailCardProps {
   profileId: string;
@@ -68,6 +70,8 @@ export function WorkerDetailCard({
   const [isSavingRole, setSavingRole] = useState(false);
   const [isResending, setResending] = useState(false);
   const [emailTarget, setEmailTarget] = useState<ChangeEmailTarget | null>(null);
+  const [nameTarget, setNameTarget] = useState<EditNameTarget | null>(null);
+  const { session: viewer, rename } = useSession();
 
   const load = useCallback(async () => {
     const [record, year, me, held, next] = await Promise.all([
@@ -250,6 +254,20 @@ export function WorkerDetailCard({
             <Mail aria-hidden className="h-3.5 w-3.5" />
             Change email
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              setNameTarget({
+                profileId,
+                fullName: detail.profile.fullName,
+                surname: detail.profile.surname,
+              })
+            }
+          >
+            <Pencil aria-hidden className="h-3.5 w-3.5" />
+            Edit name
+          </Button>
         </div>
       </div>
 
@@ -257,6 +275,18 @@ export function WorkerDetailCard({
         target={emailTarget}
         onClose={() => setEmailTarget(null)}
         onSaved={async () => {
+          await Promise.all([load(), onAccountChanged()]);
+        }}
+      />
+
+      <EditNameModal
+        target={nameTarget}
+        isSelf={profileId === viewer?.profileId}
+        onClose={() => setNameTarget(null)}
+        onSaved={async (saved) => {
+          // Their own name, edited from the roster, also has to reach the header.
+          if (profileId === viewer?.profileId) rename(saved.fullName);
+          // The roster lists them by name, so it is reloaded with the card.
           await Promise.all([load(), onAccountChanged()]);
         }}
       />
@@ -333,6 +363,15 @@ export function WorkerDetailCard({
           <p className="label-micro">
             {MARKABLE_LABEL[day.kind]} · {formatDate(day.on)}
           </p>
+
+          {canMarkToday.onlineNote === null ? null : (
+            <p className="mt-1.5 text-sm text-slate-600">{canMarkToday.onlineNote}</p>
+          )}
+          {canMarkToday.roomRecord === null ? null : (
+            <p className="mt-1 text-xs text-slate-500">
+              {roomRecordLabel(canMarkToday.roomRecord)} A mark here replaces it.
+            </p>
+          )}
 
           {canMarkToday.canMark ? (
             <div className="mt-2 flex flex-wrap gap-2">

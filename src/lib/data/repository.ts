@@ -171,8 +171,8 @@ export interface WorkforceRow {
   assignment: ClassAssignment | null;
   className: string | null;
   /**
-   * Holds the admin role, so the roster shows who can mark attendance without opening each card.
-   * Free to include: the roles are already fetched to filter Super Admins out of this list.
+   * Holds the admin or Super Admin role, so the roster shows who can mark attendance without
+   * opening each card. Free to include: the roles are already fetched to find the workforce.
    */
   isAdmin: boolean;
   standing: WorkerPrepStanding;
@@ -218,6 +218,15 @@ export interface WorkerDetail {
    * never got in.
    */
   invitation: Invitation | null;
+}
+
+export interface UpdateProfileNameInput {
+  fullName: string;
+  /**
+   * Lets letters greet them by their first name: it is the word taken out of the full name. Blank
+   * clears it, and letters then use the full name. Their password is not affected.
+   */
+  surname: string | null;
 }
 
 export interface CreateWorkerInput {
@@ -851,6 +860,11 @@ export interface Repository {
     schoolYearId: Uuid,
   ): Promise<Array<{ profile: Profile; assignment: ClassAssignment | null }>>;
   getProfile(profileId: Uuid): Promise<Profile | null>;
+  /**
+   * Corrects someone's name. Anyone may correct their own; a Super Admin may correct anyone's. The
+   * database holds a self-edit to these two fields (migration 0032).
+   */
+  updateProfileName(profileId: Uuid, input: UpdateProfileNameInput): Promise<Profile>;
   /** Assigns or reassigns a worker for the active year. One class per person per year. */
   assignToClass(profileId: Uuid, classId: Uuid, position: ClassPosition): Promise<ClassAssignment>;
   /** Leaves them unassigned for the active year. Past years and attendance are untouched. */

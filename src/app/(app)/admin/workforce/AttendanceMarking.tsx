@@ -56,11 +56,14 @@ export function AttendanceMarking({
     );
   }
 
-  const eligible = workforce.filter(
-    (row) => markable(row.profile.id, row.profile.isAlwaysRemote).canMark,
-  );
+  // Those a person marks: everyone on site. Online workers can be marked one at a time if the room
+  // missed them, but a bulk "present" must not stand in for the room's measurement.
+  const eligible = workforce.filter((row) => {
+    const result = markable(row.profile.id, row.profile.isAlwaysRemote);
+    return result.canMark && !result.isOnline;
+  });
   const marked = eligible.filter((row) => day.status.has(row.profile.id)).length;
-  // A bulk mark applies to the ticked workers, narrowed to those it can legally touch.
+  // A bulk mark applies to the ticked workers, narrowed to those it may touch.
   const chosen = eligible.filter((row) => selectedIds.includes(row.profile.id));
 
   async function markMany(rows: readonly WorkforceRow[]): Promise<void> {
@@ -116,8 +119,9 @@ export function AttendanceMarking({
             </Button>
             {chosen.length < selectedIds.length ? (
               <p className="text-xs text-slate-500">
-                {selectedIds.length - chosen.length} of the {selectedIds.length} selected cannot be
-                marked by hand today — the prep room records those.
+                {selectedIds.length - chosen.length} of the {selectedIds.length} selected are
+                attending online, so the prep room records them. Open one to mark them by hand if
+                the room missed them.
               </p>
             ) : null}
           </>
@@ -125,8 +129,8 @@ export function AttendanceMarking({
 
         {day.kind === 'prep' && day.onlineIds.size > 0 ? (
           <p className="text-xs text-slate-400">
-            Workers attending online are not listed for marking. Their minutes come from the prep
-            room, so the record arrives on its own.
+            Workers attending online are left out of marking several at once: the prep room records
+            their minutes. If it missed someone, open them to mark them by hand.
           </p>
         ) : null}
       </div>
