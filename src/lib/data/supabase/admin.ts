@@ -1628,7 +1628,7 @@ export async function listQuarterReport(
     const enrolled = new Map<string, boolean>();
     for (const row of enrolments as EnrolmentSpan[]) {
       if (row.started_on <= q.endsOn && (row.ended_on === null || row.ended_on >= q.startsOn)) {
-        enrolled.set(row.student_id, row.students?.converted_from_visitor_id != null);
+        enrolled.set(row.student_id, (row.students?.converted_from_visitor_id ?? null) !== null);
       }
     }
     const fromVisitors = [...enrolled.values()].filter(Boolean).length;
