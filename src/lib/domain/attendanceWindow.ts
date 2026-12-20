@@ -9,6 +9,10 @@ import type { ChurchTime } from './clock';
  * Sunday's teaching on a Sunday, and nothing on the days between. Marking a session that has not
  * happened would be a guess. An earlier day is a Super Admin's to correct, chosen on the Workforce
  * attendance screen; `markableToday` reads any date, so it serves that too.
+ *
+ * This reads the calendar alone. A prep class a Super Admin added on another day — a Friday or a
+ * Saturday, online for everyone — is found by `useAttendanceDay`, which looks for a session on the
+ * date whatever day of the week it is.
  */
 
 export type MarkableKind = 'prep' | 'sunday';
@@ -30,26 +34,39 @@ export function markableToday(today: DateOnly): MarkableToday {
   return { kind: null, on: null };
 }
 
+/** "Prep class" rather than "Thursday prep": a Super Admin can hold one on another day. */
 export const MARKABLE_LABEL: Record<MarkableKind, string> = {
-  prep: 'Thursday prep',
+  prep: 'Prep class',
   sunday: 'Sunday teaching',
 };
 
-/** The next day something can be marked, so an idle screen says what to expect. */
-export function nextMarkableDay(today: DateOnly): { kind: MarkableKind; on: DateOnly } {
+/**
+ * The next day something can be marked, so an idle screen says what to expect.
+ *
+ * @param nextPrepOn The date of the next prep class on the calendar, when it has been looked up —
+ *   it may be a Friday a Super Admin added, or there may be none this week because a Thursday was
+ *   removed. Null means there is no prep class ahead. Left out, the next Thursday is assumed.
+ */
+export function nextMarkableDay(
+  today: DateOnly,
+  nextPrepOn?: DateOnly | null,
+): { kind: MarkableKind; on: DateOnly } {
   const day = parseDateOnly(today).getUTCDay();
+  const ahead = (days: number) =>
+    new Date(parseDateOnly(today).getTime() + days * 86_400_000).toISOString().slice(0, 10);
 
   // Days until each, counting today as 0 only when it is already that day.
-  const untilThursday = (THURSDAY - day + 7) % 7;
-  const untilSunday = (SUNDAY - day + 7) % 7;
+  const sunday = ahead((SUNDAY - day + 7) % 7);
+  const prep =
+    nextPrepOn === undefined
+      ? ahead((THURSDAY - day + 7) % 7)
+      : nextPrepOn !== null && nextPrepOn >= today
+        ? nextPrepOn
+        : null;
 
-  const kind: MarkableKind = untilThursday <= untilSunday ? 'prep' : 'sunday';
-  const ahead = kind === 'prep' ? untilThursday : untilSunday;
-
-  return {
-    kind,
-    on: new Date(parseDateOnly(today).getTime() + ahead * 86_400_000).toISOString().slice(0, 10),
-  };
+  return prep !== null && prep <= sunday
+    ? { kind: 'prep', on: prep }
+    : { kind: 'sunday', on: sunday };
 }
 
 /**
@@ -104,7 +121,7 @@ export interface PrepMarkContext {
   isAlwaysRemote: boolean;
   /** They took one of their own online Thursdays, or an administrator opened one for them. */
   isAttendingOnline: boolean;
-  /** The whole workforce meets online this Thursday. */
+  /** The whole workforce meets online for this class. */
   isCombined?: boolean;
   /** Past the time hand-marking closes for this person (`prepMarkingOpen`). */
   isClosed?: boolean;
@@ -134,5 +151,5 @@ export const PREP_ONLINE_NOTE: Record<PrepOnlineReason, string> = {
   attending_online:
     'Attending online this Thursday. The prep room records them; mark by hand only if it missed them.',
   combined:
-    'The whole workforce is online this Thursday. The prep room records them; mark by hand only if it missed them.',
+    'The whole workforce is online for this class. The prep room records them; mark by hand only if it missed them.',
 };

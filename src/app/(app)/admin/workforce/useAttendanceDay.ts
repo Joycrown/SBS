@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSession } from '@/components/layout/SessionProvider';
 import { getRepository } from '@/lib/data/provider';
 import type { AttendanceStatus, DateOnly, PrepSession, Uuid } from '@/lib/data/types';
+import { isSunday } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
 import {
-  markableToday,
+  nextMarkableDay,
   prepMarkable,
   prepMarkingOpen,
   PREP_MARK_BLOCK_MESSAGE,
@@ -59,8 +60,14 @@ export interface WorkerMarkable {
 }
 
 export interface AttendanceDayState {
-  /** Null when the day is neither a Thursday nor a Sunday. */
+  /** Null when the day is not a Sunday and has no prep class. */
   day: AttendanceDay | null;
+  /**
+   * When `day` is null, the next day something can be marked, so the idle screen can say so. Read
+   * from the calendar rather than assumed to be Thursday: a class may have been added on a Friday,
+   * or a Thursday taken off.
+   */
+  nextDay: { kind: MarkableKind; on: DateOnly };
   isReady: boolean;
   reload: () => Promise<void>;
   markable: (profileId: Uuid, isAlwaysRemote: boolean) => WorkerMarkable;
@@ -91,8 +98,9 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
   const repository = useMemo(() => getRepository(), []);
   const [day, setDay] = useState<AttendanceDay | null>(null);
   const [isReady, setReady] = useState(false);
+  const [nextDay, setNextDay] = useState(() => nextMarkableDay(TODAY));
 
-  const window = useMemo(() => markableToday(on ?? TODAY), [on]);
+  const target = on ?? TODAY;
 
   /*
    * Thursday's hand-marking closes at 7:30pm for an attendance admin; a Super Admin has no closing
@@ -105,17 +113,17 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
   const isPrepClosed = day?.kind === 'prep' && !prepMarkingOpen(now, day.on, isSuperAdmin);
 
   const reload = useCallback(async () => {
-    if (schoolYearId === '' || window.kind === null || window.on === null) {
+    if (schoolYearId === '') {
       setDay(null);
       setReady(true);
       return;
     }
 
-    if (window.kind === 'sunday') {
-      const records = await repository.listSundayAttendance(schoolYearId, window.on);
+    if (isSunday(target)) {
+      const records = await repository.listSundayAttendance(schoolYearId, target);
       setDay({
         kind: 'sunday',
-        on: window.on,
+        on: target,
         session: null,
         status: new Map(records.map((row) => [row.profileId, row.status])),
         roomRecords: new Map(),
@@ -125,11 +133,22 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
       return;
     }
 
-    // Prep needs a session on that date; without one there is nothing to mark against. Found by the
-    // date with its records and passes alongside, rather than by listing the year's sessions first
-    // and asking for those once the day's was known.
-    const prepDay = await repository.getPrepDay(schoolYearId, window.on);
+    /*
+     * Any other day is a prep day if it has a class. Usually that is a Thursday, but a Super Admin
+     * can add an online class on a Friday or a Saturday, and take a Thursday off — so the calendar
+     * is asked rather than the day of the week. Found by the date with its records and passes
+     * alongside, rather than by listing the year's sessions first and asking for those once the
+     * day's was known.
+     */
+    const prepDay = await repository.getPrepDay(schoolYearId, target);
     if (prepDay === null) {
+      // Nothing to mark: find the next class, so the idle screen names the right day. Falls back to
+      // assuming Thursday if the lookup fails, which is what it always said before.
+      const upcoming = await repository
+        .getNextPrepSession(schoolYearId, TODAY)
+        .then((session) => session?.sessionDate ?? null)
+        .catch(() => undefined);
+      setNextDay(nextMarkableDay(TODAY, upcoming));
       setDay(null);
       setReady(true);
       return;
@@ -139,7 +158,7 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
 
     setDay({
       kind: 'prep',
-      on: window.on,
+      on: target,
       session,
       status: new Map(records.map((row) => [row.profileId, row.status])),
       roomRecords: new Map(
@@ -153,7 +172,7 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
       onlineIds: new Set(passes.map((pass) => pass.profileId)),
     });
     setReady(true);
-  }, [repository, schoolYearId, window]);
+  }, [repository, schoolYearId, target]);
 
   useEffect(() => {
     // A different day is a different register: say it is loading rather than show the last one's.
@@ -200,6 +219,7 @@ export function useAttendanceDay(schoolYearId: string, on?: DateOnly): Attendanc
 
   return {
     day,
+    nextDay,
     isReady,
     reload,
     markable,

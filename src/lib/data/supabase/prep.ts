@@ -4,6 +4,7 @@ import type {
   PassRequest,
   PrepAttendance,
   PrepSession,
+  PrepSessionMode,
   Profile,
   SundayAttendance,
   Uuid,
@@ -17,6 +18,7 @@ import {
   toSundayAttendance,
 } from '@/lib/supabase/mappers';
 import { PREP_MARKING_CLOSED_MESSAGE } from '@/lib/domain/attendanceWindow';
+import { addDays, formatDate, isDateOnly, isSunday } from '@/lib/domain/calendar';
 import { GRANT_CUTOFF_HOUR_LAGOS, isPastGrantCutoff } from '@/lib/domain/passRequest';
 import {
   embedded,
@@ -83,7 +85,7 @@ export async function startPrepSession(
     return toPrepSession(existing);
   }
   if (existing.session_date < today()) {
-    throw new Error('That Thursday has passed, so its class cannot be started again.');
+    throw new Error('That class day has passed, so its class cannot be started again.');
   }
 
   const startedBy = await requireActingProfileId(client);
@@ -130,6 +132,174 @@ export async function endPrepSession(
   );
 
   return toPrepSession(row);
+}
+
+/**
+ * Moves a prep class between in person and online for the whole workforce.
+ *
+ * Online for everyone is the `combined` mode, which the rest of the app already honours: everyone
+ * may join the room, the 4pm link email goes to the whole workforce, and nobody's free Thursdays are
+ * touched. `consumedPasses` leaves combined classes out, so a pass already approved for this one
+ * stops counting rather than having to be handed back — and counts again if it goes back to in
+ * person.
+ *
+ * Requests still waiting for a decision are removed on the way to online, the same as declining
+ * them: nobody needs to ask to attend a class that is online for everyone, and leaving them would
+ * keep them in the Super Admin's queue and its badge.
+ *
+ * Only a class that has not happened yet. Changing a past one would change, after the fact, who was
+ * expected in the room and whose allowance it spent.
+ */
+export async function setPrepSessionMode(
+  client: Client,
+  prepSessionId: Uuid,
+  mode: Extract<PrepSessionMode, 'physical' | 'combined'>,
+): Promise<PrepSession> {
+  const existing = unwrapMaybe(
+    await client.from('prep_sessions').select('session_date').eq('id', prepSessionId).maybeSingle(),
+    'Loading the prep class',
+  );
+  if (existing === null) throw new Error('That prep class could not be found.');
+  if (existing.session_date < today()) {
+    throw new Error('That class has already happened, so it can no longer be changed.');
+  }
+
+  const row = unwrap(
+    await client
+      .from('prep_sessions')
+      .update({ mode })
+      .eq('id', prepSessionId)
+      .select('*')
+      .single(),
+    'Saving the prep class',
+  );
+
+  if (mode === 'combined') {
+    unwrap(
+      await client
+        .from('pass_requests')
+        .delete()
+        .eq('prep_session_id', prepSessionId)
+        .eq('status', 'requested')
+        .select('id'),
+      'Clearing requests the class no longer needs',
+    );
+  }
+
+  return toPrepSession(row);
+}
+
+/**
+ * Adds a prep class on a day of the Super Admin's choosing, online for the whole workforce.
+ *
+ * For a week the Thursday cannot be held in person, or an extra class before a Sunday that needs
+ * one. Created as `combined`, so it costs nobody a free Thursday and everyone may join the room.
+ *
+ * Any day but a Sunday. Sunday is teaching day, and the attendance screens read a Sunday as
+ * Sunday's register, so a prep class there could never be marked. One class per date — the table is
+ * unique on the date, school-wide — so a day that already has one is refused, with the reason.
+ *
+ * The quarter is the one the date falls in, counting the days before a quarter's first Sunday as
+ * its own, the way its first Thursday is.
+ */
+export async function addPrepSession(
+  client: Client,
+  schoolYearId: Uuid,
+  on: DateOnly,
+): Promise<PrepSession> {
+  if (!isDateOnly(on)) throw new Error('Choose a date for the class.');
+  if (isSunday(on)) {
+    throw new Error('Sunday is teaching day. Choose another day for the prep class.');
+  }
+  if (on < today()) throw new Error('That day has passed. Choose today or a later day.');
+
+  const [yearResult, quartersResult] = await Promise.all([
+    client
+      .from('school_years')
+      .select('starts_on, ends_on')
+      .eq('id', schoolYearId)
+      .maybeSingle(),
+    client
+      .from('quarters')
+      .select('id, starts_on, ends_on')
+      .eq('school_year_id', schoolYearId)
+      .order('ordinal'),
+  ]);
+
+  const year = unwrapMaybe(yearResult, 'Loading the school year');
+  if (year === null) throw new Error('That school year could not be found.');
+
+  // A week's grace before the first Sunday, for a class held in the days leading up to it.
+  if (on < addDays(year.starts_on, -6) || on > year.ends_on) {
+    throw new Error(
+      `Choose a day within the school year, ${formatDate(year.starts_on)} to ${formatDate(year.ends_on)}.`,
+    );
+  }
+
+  const quarter = unwrap(quartersResult, 'Loading the quarters').find(
+    (row) => addDays(row.starts_on, -6) <= on && on <= row.ends_on,
+  );
+
+  try {
+    const row = unwrap(
+      await client
+        .from('prep_sessions')
+        .insert({
+          school_year_id: schoolYearId,
+          quarter_id: quarter?.id ?? null,
+          session_date: on,
+          mode: 'combined',
+        })
+        .select('*')
+        .single(),
+      'Adding the prep class',
+    );
+
+    return toPrepSession(row);
+  } catch (error) {
+    if (error instanceof RepositoryError && error.code === '23505') {
+      throw new Error(
+        `There is already a prep class on ${formatDate(on)}. Make that one online for everyone instead.`,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * Takes a prep class off the calendar: one added by mistake, or a Thursday whose class has moved to
+ * another day.
+ *
+ * Only before it has begun and before anyone has a record for it. A class with attendance is a
+ * record of who was there, and is kept whatever else changes. The class's passes go with it — the
+ * foreign key cascades — which hands back any free Thursday spent on it.
+ */
+export async function removePrepSession(client: Client, prepSessionId: Uuid): Promise<void> {
+  const existing = unwrapMaybe(
+    await client
+      .from('prep_sessions')
+      .select('session_date, started_at, prep_attendance(id)')
+      .eq('id', prepSessionId)
+      .maybeSingle(),
+    'Loading the prep class',
+  );
+  if (existing === null) throw new Error('That prep class could not be found.');
+  if (existing.session_date < today()) {
+    throw new Error('That class has already happened, so it stays on the calendar.');
+  }
+  if (
+    existing.started_at !== null ||
+    embedded<Array<{ id: Uuid }>>(existing.prep_attendance).length > 0
+  ) {
+    throw new Error(
+      'That class has already started, so it stays on the calendar as a record of who was there.',
+    );
+  }
+
+  unwrap(
+    await client.from('prep_sessions').delete().eq('id', prepSessionId).select('id'),
+    'Removing the prep class',
+  );
 }
 
 export async function listPrepAttendance(

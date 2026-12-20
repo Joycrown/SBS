@@ -20,12 +20,7 @@ import type { WorkforceRow } from '@/lib/data/repository';
 import type { AttendanceStatus, DateOnly, Uuid } from '@/lib/data/types';
 import { formatDate } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
-import {
-  MARKABLE_LABEL,
-  markableToday,
-  nextMarkableDay,
-  type MarkableKind,
-} from '@/lib/domain/attendanceWindow';
+import { MARKABLE_LABEL, markableToday, type MarkableKind } from '@/lib/domain/attendanceWindow';
 import { ATTENDANCE_LABEL } from '@/lib/domain/labels';
 import { sundaysToDate } from '@/lib/domain/sundayActivity';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
@@ -68,6 +63,11 @@ export function AttendanceAdminScreen() {
   const [earlierDays, setEarlierDays] = useState<DayOption[]>([]);
   /** The day chosen, or undefined for today. */
   const [chosenOn, setChosenOn] = useState<DateOnly | undefined>(undefined);
+  /**
+   * What today holds, for the picker's label. Corrected once the calendar loads: a prep class can be
+   * added on another day or a Thursday taken off, which the day of the week alone cannot tell.
+   */
+  const [todayKind, setTodayKind] = useState<MarkableKind | null>(() => markableToday(TODAY).kind);
 
   /*
    * The year comes from the shell rather than being fetched and then held in state.
@@ -97,8 +97,8 @@ export function AttendanceAdminScreen() {
   }, [load]);
 
   /*
-   * The year's Thursdays and Sundays so far, for a Super Admin to choose from. Read beside the roster
-   * rather than before it, and only for them: an admin marks today and has no use for the list.
+   * The year's prep classes and Sundays so far, for a Super Admin to choose from. Read beside the
+   * roster rather than before it, and only for them: an admin marks today and has no use for the list.
    * A failure leaves the list empty, which hides the choice but leaves today's marking working.
    */
   useEffect(() => {
@@ -108,6 +108,13 @@ export function AttendanceAdminScreen() {
     void Promise.all([repository.listPrepSessions(schoolYearId), repository.listQuarters(schoolYearId)])
       .then(([sessions, quarters]) => {
         if (cancelled) return;
+        setTodayKind(
+          sessions.some((prep) => prep.sessionDate === TODAY)
+            ? 'prep'
+            : markableToday(TODAY).kind === 'sunday'
+              ? 'sunday'
+              : null,
+        );
         const days: DayOption[] = [
           ...sessions
             .filter((prep) => prep.sessionDate < TODAY)
@@ -141,13 +148,12 @@ export function AttendanceAdminScreen() {
   );
 
   // Shown above every state below, so changing the day never takes the choice off the screen.
-  const todayKind = markableToday(TODAY).kind;
   const picker =
     earlierDays.length === 0 ? null : (
       <Card className="p-4">
         <Field
           label="Day"
-          hint="As a Super Admin you can also mark or correct an earlier Thursday or Sunday."
+          hint="As a Super Admin you can also mark or correct an earlier prep class or Sunday."
         >
           <Select
             value={chosenOn ?? ''}
@@ -194,7 +200,7 @@ export function AttendanceAdminScreen() {
   const day = attendance.day;
 
   if (day === null) {
-    const next = nextMarkableDay(TODAY);
+    const next = attendance.nextDay;
     return (
       <div className="space-y-3">
         {picker}

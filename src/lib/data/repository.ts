@@ -15,6 +15,7 @@ import type {
   PassRequest,
   PrepAttendance,
   PrepSession,
+  PrepSessionMode,
   Profile,
   Quarter,
   RegisterEntry,
@@ -906,6 +907,18 @@ export interface Repository {
   startPrepSession(prepSessionId: Uuid): Promise<PrepSession>;
   /** Closes it. Attendance already recorded is untouched — this only changes what the room shows. */
   endPrepSession(prepSessionId: Uuid): Promise<PrepSession>;
+  /**
+   * Makes an upcoming class online for the whole workforce (`combined`), or puts it back in person.
+   * Online for everyone costs nobody a free Thursday. Super Admin only, by the write policy.
+   */
+  setPrepSessionMode(
+    prepSessionId: Uuid,
+    mode: Extract<PrepSessionMode, 'physical' | 'combined'>,
+  ): Promise<PrepSession>;
+  /** Adds an online class for the whole workforce on any day but a Sunday. Super Admin only. */
+  addPrepSession(schoolYearId: Uuid, on: DateOnly): Promise<PrepSession>;
+  /** Takes an upcoming class off the calendar, before it has begun. Super Admin only. */
+  removePrepSession(prepSessionId: Uuid): Promise<void>;
   listPrepAttendance(prepSessionId: Uuid): Promise<PrepAttendance[]>;
   /**
    * The Thursday on a date, with its attendance and its passes, in one query. Null when the year has

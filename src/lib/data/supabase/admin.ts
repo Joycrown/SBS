@@ -367,7 +367,9 @@ export async function setQuarterLessonCounts(
    * moving at all.
    *
    * A Thursday that already carries attendance is kept, whatever else moves — that row is a record
-   * of who was present, and it cannot be rebuilt from dates.
+   * of who was present, and it cannot be rebuilt from dates. So is a class a Super Admin made online
+   * for everyone or added on another day: that was a decision about a particular date, and
+   * rebuilding from the Sundays would silently undo it.
    */
   const keptThursdays = new Set<DateOnly>();
 
@@ -375,14 +377,17 @@ export async function setQuarterLessonCounts(
     const prepRows = unwrap(
       await client
         .from('prep_sessions')
-        .select('id, session_date, prep_attendance(id)')
+        .select('id, session_date, mode, prep_attendance(id)')
         .in('quarter_id', movingQuarterIds),
       'Loading the Thursdays',
     );
 
     const removable: Uuid[] = [];
     for (const row of prepRows) {
-      if (embedded<Array<{ id: Uuid }>>(row.prep_attendance).length > 0) {
+      if (
+        row.mode !== 'physical' ||
+        embedded<Array<{ id: Uuid }>>(row.prep_attendance).length > 0
+      ) {
         keptThursdays.add(row.session_date);
       } else {
         removable.push(row.id);

@@ -6,8 +6,7 @@ import { Badge, Button, Card, CardHeader, Skeleton, useToast } from '@/component
 import type { WorkforceRow } from '@/lib/data/repository';
 import type { Uuid } from '@/lib/data/types';
 import { formatDate } from '@/lib/domain/calendar';
-import { TODAY } from '@/lib/domain/clock';
-import { MARKABLE_LABEL, nextMarkableDay } from '@/lib/domain/attendanceWindow';
+import { MARKABLE_LABEL } from '@/lib/domain/attendanceWindow';
 import { saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { AttendanceDayState } from './useAttendanceDay';
 
@@ -35,12 +34,11 @@ export function AttendanceMarking({
   const { notify } = useToast();
   const [isBusy, setBusy] = useState(false);
 
-  const { day, isReady, markable, mark, closedMessage } = attendance;
+  const { day, nextDay: next, isReady, markable, mark, closedMessage } = attendance;
 
   if (!isReady) return <Skeleton className="h-28 w-full" />;
 
   if (day === null) {
-    const next = nextMarkableDay(TODAY);
     return (
       <Card className="p-4">
         <div className="flex items-center gap-2">

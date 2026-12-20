@@ -288,6 +288,15 @@ export class SupabaseRepository implements Repository {
   endPrepSession: Repository['endPrepSession'] = (sessionId) =>
     prep.endPrepSession(this.client, sessionId);
 
+  setPrepSessionMode: Repository['setPrepSessionMode'] = (sessionId, mode) =>
+    prep.setPrepSessionMode(this.client, sessionId, mode);
+
+  addPrepSession: Repository['addPrepSession'] = (yearId, on) =>
+    prep.addPrepSession(this.client, yearId, on);
+
+  removePrepSession: Repository['removePrepSession'] = (sessionId) =>
+    prep.removePrepSession(this.client, sessionId);
+
   listPrepAttendance: Repository['listPrepAttendance'] = (sessionId) =>
     prep.listPrepAttendance(this.client, sessionId);
 

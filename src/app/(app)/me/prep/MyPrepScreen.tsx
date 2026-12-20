@@ -16,7 +16,7 @@ import {
 import { getRepository } from '@/lib/data/provider';
 import { loadFailureMessage, saveFailureMessage } from '@/lib/utils/errorMessage';
 import type { PrepRoomAccess } from '@/lib/data/repository';
-import { formatDate } from '@/lib/domain/calendar';
+import { formatDate, weekdayName } from '@/lib/domain/calendar';
 import { TODAY } from '@/lib/domain/clock';
 import { sessionLiveState } from '@/lib/domain/prep';
 import {
@@ -107,9 +107,11 @@ export function MyPrepScreen() {
       <Card className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="label-micro">Next Thursday</p>
+            {/* "Prep class", not "Thursday": a Super Admin can add an online class on another day,
+                so the weekday is spelled out with the date. */}
+            <p className="label-micro">Next prep class</p>
             <p className="text-lg font-bold text-slate-900">
-              {formatDate(access.session.sessionDate)}
+              {weekdayName(access.session.sessionDate)} {formatDate(access.session.sessionDate)}
             </p>
             {access.session.durationMinutes === null ? null : (
               <p className="mt-0.5 text-xs text-slate-500">
@@ -131,6 +133,13 @@ export function MyPrepScreen() {
             ) : null}
           </div>
         </div>
+
+        {access.session.mode === 'combined' ? (
+          <p className="mt-3 text-sm text-slate-600">
+            Everyone attends this class online, from the prep room. It does not use one of your
+            online Thursdays.
+          </p>
+        ) : null}
 
         {access.canJoin ? (
           <>
@@ -176,7 +185,7 @@ export function MyPrepScreen() {
               <>
                 <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                   <CalendarClock aria-hidden className="h-3.5 w-3.5" />
-                  {daysLeft <= 0 ? 'This Thursday' : `In ${daysLeft} days`} — a Super Admin approves
+                  {daysLeft <= 0 ? 'Today' : `In ${daysLeft} days`} — a Super Admin approves
                   by {GRANT_CUTOFF_HOUR_LAGOS}:00 on the day
                 </p>
                 {/* Said plainly when they have none left: the request is still worth making, but it
