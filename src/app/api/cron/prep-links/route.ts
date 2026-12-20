@@ -10,9 +10,12 @@ import { sendEmails } from '@/lib/email/send';
 import { prepLinkEmail, type PrepLinkReason } from '@/lib/email/transactional';
 
 /**
- * Thursday afternoon: sends the join link for that evening's preparatory class.
+ * The afternoon of a prep class: sends the join link for that evening's class.
  *
- * Scheduled for 15:00 UTC — 16:00 in Lagos — on Thursday. The schedule lives in `vercel.json`,
+ * Scheduled for 15:00 UTC — 16:00 in Lagos — every day, and sends only on a day that has a class.
+ * That is usually Thursday, but a Super Admin can add an online class on a Friday or a Saturday, or
+ * take a Thursday off; a Thursday-only schedule would miss the first and email about the second.
+ * Six of the seven runs find nothing and stop after one query. The schedule lives in `vercel.json`,
  * which cannot hold a comment; on Netlify it was declared beside the code, so this note replaces
  * that.
  *
@@ -40,21 +43,21 @@ export async function GET(request: Request): Promise<Response> {
   const year = await getActiveSchoolYear(client);
   if (year === null) return Response.json({ skipped: 'No active school year' });
 
-  // Queried directly rather than through getNextPrepSession, which falls back to the last past
-  // session once the year is done — that would email the workforce about a Thursday long gone.
-  const upcoming = unwrap(
+  // Today's class only. Asking for the next one, as this did when it ran on Thursdays alone, would
+  // now send on Monday about Thursday — and getNextPrepSession falls back to the last past class
+  // once the year is done, which would email the workforce about a Thursday long gone.
+  const todays = unwrap(
     await client
       .from('prep_sessions')
       .select('*')
       .eq('school_year_id', year.id)
-      .gte('session_date', today())
-      .order('session_date')
+      .eq('session_date', today())
       .limit(1),
-    'Loading the next prep session',
+    'Loading today’s prep session',
   );
 
-  const session = upcoming[0];
-  if (session === undefined) return Response.json({ skipped: 'No upcoming prep session' });
+  const session = todays[0];
+  if (session === undefined) return Response.json({ skipped: 'No prep class today' });
 
   const recipients = await eligibleRecipients(client, session.id, session.mode);
   if (recipients.length === 0) {

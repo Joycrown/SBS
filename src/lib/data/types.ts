@@ -52,6 +52,8 @@ export interface Profile {
   id: Uuid;
   authUserId: Uuid | null;
   fullName: string;
+  /** The word in `fullName` that is their surname, so letters can find their first name. */
+  surname: string | null;
   phone: string;
   email: string;
   gender: Gender | null;

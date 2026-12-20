@@ -14,6 +14,7 @@ import { TODAY } from '@/lib/domain/clock';
 import { sessionLiveState } from '@/lib/domain/prep';
 import { silenceReason } from '@/lib/domain/presence';
 import { useAudioRoom } from '@/lib/livekit/useAudioRoom';
+import { useChurchNow } from '@/lib/hooks/useChurchNow';
 import { cn } from '@/lib/utils/cn';
 
 /**
@@ -52,6 +53,13 @@ export function PrepRoomScreen() {
 
   const room = useAudioRoom(access?.session.id ?? null);
   const live = access === null ? null : sessionLiveState(access.session);
+  /*
+   * Whether the class's Thursday is still today, by the church's clock. An ended class can be started
+   * again until then — ended too early, or by mistake — but not once the day has gone.
+   */
+  const now = useChurchNow();
+  const isClassDay = access !== null && access.session.sessionDate === now.date;
+  const canRestart = live === 'ended' && isClassDay;
 
   /**
    * Connects as soon as eligibility is known.
@@ -90,17 +98,18 @@ export function PrepRoomScreen() {
   }, [load]);
 
   /**
-   * Polls while the class has not begun, so someone waiting sees it start without reloading.
+   * Polls while the class is not under way, so someone waiting sees it start — or start again —
+   * without reloading.
    *
-   * Only while waiting: once live there is nothing more to learn, and the room's own events carry
-   * everything after that.
+   * Not while live: there is nothing more to learn, and the room's own events carry everything after
+   * that. Not once an ended class's day has gone either, since nobody can start it again.
    */
   useEffect(() => {
-    if (live !== 'not_started') return;
+    if (live !== 'not_started' && !canRestart) return;
 
     const handle = setInterval(() => void load(), 15_000);
     return () => clearInterval(handle);
-  }, [live, load]);
+  }, [live, canRestart, load]);
 
   if (loadError !== null) {
     return (
@@ -258,7 +267,9 @@ export function PrepRoomScreen() {
             <div className="min-w-0">
               <p className="text-sm font-medium text-white">The class has ended</p>
               <p className="mt-0.5 text-xs text-slate-400">
-                You can leave. Your attendance is already recorded.
+                {isSuperAdmin && canRestart
+                  ? 'If it ended too early, start it again below. Everyone still here will see it resume.'
+                  : 'You can leave. Your attendance is already recorded.'}
               </p>
             </div>
           </div>
@@ -351,8 +362,9 @@ export function PrepRoomScreen() {
       {/* Pinned, mute to the left of leave, as everyone expects. */}
       <footer className="shrink-0 border-t border-white/10 bg-slate-900 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
         {/* Above the call controls, not among them: starting the class is an administrator's act on
-            the session, not a control over their own microphone. */}
-        {isSuperAdmin && live !== 'ended' ? (
+            the session, not a control over their own microphone. Offered again after the class has
+            ended, for the rest of its Thursday. */}
+        {isSuperAdmin && (live !== 'ended' || canRestart) ? (
           <div className="mb-3 flex justify-center">
             <Button
               variant={live === 'live' ? 'outline' : 'primary'}
@@ -369,7 +381,11 @@ export function PrepRoomScreen() {
                   .then(() => {
                     notify(
                       'success',
-                      live === 'live' ? 'Class ended' : 'Class started — everyone waiting can see',
+                      live === 'live'
+                        ? 'Class ended'
+                        : live === 'ended'
+                          ? 'Class started again — everyone in the room can see'
+                          : 'Class started — everyone waiting can see',
                     );
                     return load();
                   })
@@ -382,7 +398,11 @@ export function PrepRoomScreen() {
                   .finally(() => setTogglingLive(false));
               }}
             >
-              {live === 'live' ? 'End the class' : 'Start the class'}
+              {live === 'live'
+                ? 'End the class'
+                : live === 'ended'
+                  ? 'Start the class again'
+                  : 'Start the class'}
             </Button>
           </div>
         ) : null}

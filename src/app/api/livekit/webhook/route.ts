@@ -61,6 +61,22 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ error: inserted.error.message }, { status: 500 });
   }
 
+  /*
+   * A hand mark is final. It is made when the room got someone wrong — most often a "left" event that
+   * never arrived — and recomputing from the same incomplete events would put the mistake straight
+   * back. The event above is still kept, so what the room saw stays on record.
+   */
+  const { data: existing } = await client
+    .from('prep_attendance')
+    .select('source')
+    .eq('prep_session_id', prepSessionId)
+    .eq('profile_id', event.profileId)
+    .maybeSingle();
+
+  if ((existing as { source: string } | null)?.source === 'manual') {
+    return Response.json({ ok: true, recorded: false, kept: 'manual' });
+  }
+
   const { data: events } = await client
     .from('prep_presence_events')
     .select('kind, occurred_at')

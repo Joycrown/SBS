@@ -109,9 +109,10 @@ export const NAV_ITEMS: readonly NavItem[] = [
   },
   {
     // Approving an online Thursday is the Super Admin's alone: an admin marks attendance, but
-    // spending the school's grant allowance is not theirs to do.
+    // spending the school's grant allowance is not theirs to do. So is making a class online for
+    // everyone, or adding one on another day, which is done from the same screen.
     href: '/admin/passes',
-    label: 'Pass requests',
+    label: 'Prep & passes',
     icon: 'passes',
     section: 'administration',
     roles: ['super_admin'],

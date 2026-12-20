@@ -29,6 +29,8 @@ export function describePrepRecord(
     return 'Marked absent on site';
   }
 
+  // The room saw them but got it wrong, and someone put it right by hand.
+  if (record.source === 'manual' && record.minutesPresent > 0) return 'Marked present by hand';
   if (session.mode === 'combined') return 'Whole workforce online';
   if (record.source === 'self_checkin') return 'Online as an always-remote worker';
   if (record.freeThursdayUsed) return `Online · ${record.minutesPresent} min`;
@@ -48,10 +50,4 @@ export type SessionLiveState = 'not_started' | 'live' | 'ended';
 export function sessionLiveState(session: PrepSession): SessionLiveState {
   if (session.startedAt === null) return 'not_started';
   return session.endedAt === null ? 'live' : 'ended';
-}
-
-/** Self check-in and webhook records are authoritative and must not be overwritten by hand. */
-export function isManuallyMarkable(record: PrepAttendance | null | undefined): boolean {
-  if (record === null || record === undefined) return true;
-  return record.source === 'manual' || record.source === 'auto_absent';
 }

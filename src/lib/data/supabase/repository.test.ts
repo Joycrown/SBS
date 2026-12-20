@@ -74,6 +74,7 @@ const METHODS: ReadonlyArray<keyof Repository> = [
   'countAttendedSundays',
   'listWorkforce',
   'getProfile',
+  'updateProfileName',
   'assignToClass',
   'listWorkforceRows',
   'getWorkerDetail',
@@ -83,6 +84,9 @@ const METHODS: ReadonlyArray<keyof Repository> = [
   'resendInvitation',
   'listPrepSessions',
   'getPrepSession',
+  'setPrepSessionMode',
+  'addPrepSession',
+  'removePrepSession',
   'listPrepAttendance',
   'getPrepDay',
   'markPrepAttendance',
@@ -115,7 +119,7 @@ describe('SupabaseRepository', () => {
   });
 
   it('covers the whole interface, so a new method cannot be forgotten here', () => {
-    expect(METHODS).toHaveLength(84);
+    expect(METHODS).toHaveLength(88);
     expect(new Set(METHODS).size).toBe(METHODS.length);
   });
 
